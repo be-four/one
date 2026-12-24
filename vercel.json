@@ -44,7 +44,7 @@
       ]
     },
     {
-      "source": "/(index|login|register|portal|student-login|student|payment).html",
+      "source": "/(index|login|register|portal|student-login|student|payment|app).html",
       "headers": [
         {
           "key": "Cache-Control",

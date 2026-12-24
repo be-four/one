@@ -302,7 +302,7 @@ def test_concurrent_init_single_bootstrap(monkeypatch):
         time.sleep(.05)
         return initialized
     def bootstrap(candidate):
-        assert candidate is initialized
+        assert candidate.base is initialized
         calls.append("bootstrap")
         time.sleep(.05)
     monkeypatch.setattr(main, "init_store", factory)

@@ -35,7 +35,7 @@ with zipfile.ZipFile(out/'base.apk','a',zipfile.ZIP_STORED) as z:
     for p in (out/'dex').glob('classes*.dex'): z.write(p,p.name)
 PYCODE
 "$BT/zipalign" -f 4 "$OUT/base.apk" "$OUT/aligned.apk"
-"$BT/apksigner" sign --ks "$ONE_KEYSTORE" --ks-key-alias one-school --ks-pass "file:$ONE_KEY_PASSWORD_FILE" --key-pass "file:$ONE_KEY_PASSWORD_FILE" --out "$OUT/ONE-School-1.3.0.apk" "$OUT/aligned.apk"
+"$BT/apksigner" sign --ks "$ONE_KEYSTORE" --ks-key-alias one-school --ks-pass "file:$ONE_KEY_PASSWORD_FILE" --out "$OUT/ONE-School-1.3.0.apk" "$OUT/aligned.apk"
 "$BT/apksigner" verify --verbose --print-certs "$OUT/ONE-School-1.3.0.apk"
 "$BT/aapt2" dump badging "$OUT/ONE-School-1.3.0.apk"
 sha256sum "$OUT/ONE-School-1.3.0.apk"
