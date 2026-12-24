@@ -10,9 +10,11 @@ data/
 *.db
 *.db-wal
 *.db-shm
-.aws-sam/
-.one-build/
-.one-deploy/
 *.zip
 node_modules/
 .DS_Store
+
+.vercel/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

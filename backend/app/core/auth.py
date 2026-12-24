@@ -10,11 +10,10 @@ import time
 import uuid
 from functools import lru_cache
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request, Response
 
-from .store import GLOBAL, Conflict, NotFound, Store
+from .store import GLOBAL, Conflict, NotFound, Store, is_vercel
 
 SESSION_COOKIE = "one_session"
 ROLES = frozenset({"platform_admin", "principal", "class_teacher", "subject_teacher",
@@ -203,11 +202,14 @@ def check_action(request: Request) -> None:
         raise HTTPException(403, "Cross-site request rejected")
     origin = request.headers.get("origin")
     if origin:
-        expected = {f"{request.url.scheme}://{request.url.netloc}"}
-        configured = os.getenv("ONE_PUBLIC_ORIGIN", "").strip().rstrip("/")
-        if configured:
-            expected.add(configured)
-        if origin not in expected:
+        # Vercel terminates HTTPS before forwarding to the Python runtime;
+        # the internal ASGI scheme may still be http. Accept ONLY the public
+        # HTTPS origin on the exact request Host, not a caller-controlled
+        # forwarded host/scheme and not an HTTP origin or another subdomain.
+        host = request.headers.get("host", "").lower()
+        public_scheme = "https" if is_vercel() else request.url.scheme
+        expected = f"{public_scheme}://{host}"
+        if not host or origin.lower() != expected:
             raise HTTPException(403, "Request origin not allowed")
 
 
@@ -224,7 +226,7 @@ def token_digest(token: str) -> str:
 
 
 def _secure_cookie(request: Request) -> bool:
-    return bool(os.getenv("ONE_TABLE") or request.url.scheme == "https"
+    return bool(is_vercel() or request.url.scheme == "https"
                 or os.getenv("ONE_COOKIE_SECURE", "").lower() in {"1", "true", "yes"})
 
 
@@ -384,7 +386,7 @@ def audit_op(user, action, entity, entity_id, details=None):
 
 
 def limited(store: Store, bucket: str, key: str, limit: int, window_seconds: int) -> None:
-    """Database-backed bounded counter, atomic even across Lambda instances."""
+    """Database-backed bounded counter, atomic even across serverless instances."""
     window = int(time.time()) // window_seconds
     digest = hashlib.sha256(f"{bucket}:{key}:{window}".encode()).hexdigest()
     expires = (window + 1) * window_seconds
@@ -409,6 +411,5 @@ def limited(store: Store, bucket: str, key: str, limit: int, window_seconds: int
 
 
 def source_ip(request: Request) -> str:
-    # Do not trust attacker-supplied X-Forwarded-For values. In Lambda, Mangum
-    # supplies API Gateway's trusted source IP as the ASGI client.
+    # Do not trust attacker-supplied X-Forwarded-For values. The runtime supplies the ASGI client address; do not trust arbitrary headers.
     return request.client.host if request.client else "unknown"

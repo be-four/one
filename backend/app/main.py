@@ -1,31 +1,25 @@
-"""ONE school ERP; single-origin app with local SQLite and persistent AWS DynamoDB."""
+"""ONE school ERP; single-origin app with local SQLite and persistent PostgreSQL on Vercel."""
 from __future__ import annotations
 import logging
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-from .core.store import init_store, Conflict, NotFound, StoreUnavailable
-from .core.auth import bootstrap_admin
+from .core.store import init_store, Conflict, NotFound, StoreUnavailable, is_vercel
+from .core.auth import bootstrap_admin, check_action
 from .routers import identity, academics, exams, operations, communications
 
 LOG = logging.getLogger("one")
 WEB = Path(__file__).resolve().parents[2] / "web"
 MAX_BODY = 2 * 1024 * 1024
-
-def _bootstrap_secret(store) -> None:
-    """Generated first-login credential; fetched only by the application role."""
-    arn = os.environ.get("ONE_ADMIN_SECRET_ARN")
-    if arn and not os.environ.get("ONE_ADMIN_PASSWORD") and store.get("platform", "locks", "platform-admin") is None:
-        import boto3
-        response = boto3.client("secretsmanager").get_secret_value(SecretId=arn)
-        os.environ["ONE_ADMIN_PASSWORD"] = response["SecretString"]
 
 def create_app(store=None) -> FastAPI:
     @asynccontextmanager
@@ -33,15 +27,46 @@ def create_app(store=None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="ONE School Operations", version="1.0.0",
+        title="ONE School Operations", version="1.1.0",
         description="Role-scoped school operations for one approved institution.",
         docs_url="/docs" if os.getenv("ONE_DEV_DOCS") == "1" else None,
         redoc_url=None, openapi_url="/openapi.json" if os.getenv("ONE_DEV_DOCS") == "1" else None,
         lifespan=lifespan,
     )
-    app.state.store = store or init_store()
-    _bootstrap_secret(app.state.store)
-    bootstrap_admin(app.state.store)
+    # Importing this module (including Vercel's build-time ASGI inspection)
+    # must never contact a database. Initialize exactly once per runtime
+    # after the first data request or readiness probe. The public landing
+    # page and liveness remain available without storage.
+    app.state.store = store
+    app.state.store_initialized = False
+    app.state.store_retry_after = 0.0
+    initialization_lock = threading.Lock()
+
+    def initialize_runtime():
+        if app.state.store_initialized:
+            return
+        with initialization_lock:
+            if app.state.store_initialized:
+                return
+            if time.monotonic() < app.state.store_retry_after:
+                raise StoreUnavailable("storage temporarily unavailable")
+            candidate = store
+            try:
+                if candidate is None:
+                    candidate = init_store()
+                bootstrap_admin(candidate)
+                app.state.store = candidate
+                app.state.store_initialized = True
+            except Exception as exc:
+                # Do not expose credentials, database URLs or provider errors.
+                LOG.warning("School data store initialization failed (%s)", type(exc).__name__)
+                if candidate is not None and store is None:
+                    try:
+                        candidate.close()
+                    except Exception:
+                        pass
+                app.state.store_retry_after = time.monotonic() + 5
+                raise StoreUnavailable("storage temporarily unavailable") from None
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request, exc):
@@ -62,31 +87,8 @@ def create_app(store=None) -> FastAPI:
         LOG.warning("School data store unavailable")
         return JSONResponse({"detail": "Service temporarily unavailable"}, status_code=503)
 
-    @app.middleware("http")
-    async def security(request: Request, call_next):
+    def secure_headers(response, request):
         path = request.url.path
-        if path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.get("x-one-action") != "1":
-                return JSONResponse({"detail": "Missing request protection header"}, 403)
-            if request.headers.get("sec-fetch-site") == "cross-site":
-                return JSONResponse({"detail": "Cross-site request rejected"}, 403)
-            origin = request.headers.get("origin")
-            if origin:
-                supplied = urlsplit(origin)
-                request_host = request.headers.get("host", "").lower()
-                if supplied.netloc.lower() != request_host or supplied.scheme not in ("http", "https"):
-                    return JSONResponse({"detail": "Origin not permitted"}, 403)
-            claimed = request.headers.get("content-length")
-            if claimed:
-                try:
-                    if not 0 <= int(claimed) <= MAX_BODY:
-                        return JSONResponse({"detail": "Request too large"}, 413)
-                except ValueError:
-                    return JSONResponse({"detail": "Invalid content length"}, 400)
-            body = await request.body()
-            if len(body) > MAX_BODY:
-                return JSONResponse({"detail": "Request too large"}, 413)
-        response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -96,15 +98,45 @@ def create_app(store=None) -> FastAPI:
             "font-src 'self'; img-src 'self' data:; "
             "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
-        if os.environ.get("ONE_TABLE"):
+        if is_vercel() or request.url.scheme == "https":
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
-        if path.startswith("/api/") or path == "/" or path.endswith(".html"):
+        if path.startswith("/api/") or path.startswith("/health/") or path == "/" or path.endswith(".html"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.middleware("http")
+    async def security(request: Request, call_next):
+        path = request.url.path
+        def fail(message, status):
+            return secure_headers(JSONResponse({"detail": message}, status), request)
+        if path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            try:
+                check_action(request)
+            except HTTPException as exc:
+                return fail(exc.detail, exc.status_code)
+            claimed = request.headers.get("content-length")
+            if claimed:
+                try:
+                    if not 0 <= int(claimed) <= MAX_BODY:
+                        return fail("Request too large", 413)
+                except ValueError:
+                    return fail("Invalid content length", 400)
+            body = await request.body()
+            if len(body) > MAX_BODY:
+                return fail("Request too large", 413)
+        # Synchronous SQL and password hashing must not block ASGI's event
+        # loop; the per-app lock also serializes concurrent first requests.
+        if (path.startswith("/api/") or path == "/health/ready") and request.method != "OPTIONS":
+            try:
+                await run_in_threadpool(initialize_runtime)
+            except StoreUnavailable:
+                return fail("Service temporarily unavailable", 503)
+        response = await call_next(request)
+        return secure_headers(response, request)
+
     @app.get("/health/live", include_in_schema=False)
     def health():
-        return {"status": "ok", "service": "ONE", "version": "1.0.0"}
+        return {"status": "ok", "service": "ONE", "version": "1.1.0"}
 
     @app.get("/health/ready", include_in_schema=False)
     def ready(request: Request):
@@ -132,8 +164,3 @@ def create_app(store=None) -> FastAPI:
     return app
 
 app = create_app()
-try:
-    from mangum import Mangum
-    handler = Mangum(app, lifespan="off")
-except ImportError:
-    handler = None

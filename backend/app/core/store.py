@@ -1,8 +1,7 @@
-"""Small tenant-scoped, conditional document store for SQLite or DynamoDB.
+"""Tenant-scoped conditional document store for PostgreSQL or local SQLite.
 
-The live app uses DynamoDB; SQLite is the local development/test adapter.
-All callers supply an already-authorized scope and an internal collection name.
-Document revisions prevent lost updates. No data-store API uses scans in Dynamo.
+Hosted deployments must use persistent PostgreSQL. All callers provide an
+already-authorized scope, and revisions prevent lost updates.
 """
 from __future__ import annotations
 
@@ -12,6 +11,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -255,172 +255,221 @@ def validate_ops(operations: list[dict]):
         keys.add(key)
 
 
-class DynamoStore(Store):
-    """Production store with strongly consistent reads and revision conditions."""
+def is_vercel() -> bool:
+    return os.getenv("VERCEL", "").strip().lower() in {"1", "true", "yes"}
 
-    def __init__(self, table_name: str, client=None):
-        if not table_name:
-            raise ValueError("table name required")
-        if client is None:
-            import boto3
-            from botocore.config import Config
-            client = boto3.client("dynamodb", config=Config(
-                connect_timeout=3, read_timeout=8,
-                retries={"max_attempts": 3, "mode": "standard"},
-            ))
-        self.table_name = table_name
-        self.client = client
 
-    @staticmethod
-    def _key(pk, sk):
-        return {"pk": {"S": pk}, "sk": {"S": sk}}
+def expiry_for(pk: str, doc: dict) -> int | None:
+    # Business records are never expired just because they contain a date field.
+    if pk not in {partition(GLOBAL, "sessions"), partition(GLOBAL, "rate_limits")}:
+        return None
+    value = doc.get("expires_at")
+    return value if type(value) is int else None
 
-    @staticmethod
-    def _item(pk, doc):
-        item = {**DynamoStore._key(pk, doc["id"]),
-                "version": {"N": str(doc["version"])},
-                "payload": {"S": json_doc(doc)}}
-        expiry = doc.get("expires_at") if pk in {partition(GLOBAL, "sessions"), partition(GLOBAL, "rate_limits")} else None
-        if isinstance(expiry, int):
-            item["expires_at"] = {"N": str(expiry)}
-        return item
 
-    @staticmethod
-    def _decode(item):
-        return json.loads(item["payload"]["S"]) if item else None
+class PostgresStore(Store):
+    """Durable Neon-compatible adapter using a small, warm-instance pool.
 
-    @staticmethod
-    def _classify(exc):
-        response = getattr(exc, "response", {})
-        error = response.get("Error", {}).get("Code")
-        if error == "ConditionalCheckFailedException":
-            return Conflict("record has changed or already exists")
-        if error == "TransactionCanceledException":
-            reasons = response.get("CancellationReasons") or []
-            if any(r.get("Code") in {"ConditionalCheckFailed", "TransactionConflict"} for r in reasons):
-                return Conflict("record has changed or already exists")
-            if any(r.get("Code") not in {"None", "ConditionalCheckFailed", "TransactionConflict"} for r in reasons):
-                return StoreUnavailable("storage temporarily unavailable")
-            # A transaction cancellation without per-operation reason may be a
-            # conditional race; callers can retry a bounded number of times.
-            return Conflict("transaction cancelled; refresh and retry")
+    The database owns transaction atomicity and row locks. Connections are not
+    shared concurrently between threads; server-side prepared statement caching
+    is disabled for compatibility with Neon/PgBouncer transaction pooling.
+    """
+
+    def __init__(self, dsn: str):
+        if not dsn:
+            raise RuntimeError("Persistent database connection is required")
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        from psycopg_pool import ConnectionPool, PoolTimeout
+
+        self._psycopg = psycopg
+        self._pool_timeout = PoolTimeout
+        self._maintenance_lock = threading.Lock()
+        self._next_maintenance = 0.0
+        try:
+            params = conninfo_to_dict(dsn)
+            # Vercel-hosted databases require TLS. Do not accept a DSN that
+            # explicitly disables encryption, falls back to clear text, etc.
+            if is_vercel():
+                if params.get("sslmode", "require") not in {"require", "verify-ca", "verify-full"}:
+                    raise RuntimeError("An encrypted database connection is required")
+                params.setdefault("sslmode", "require")
+            params["connect_timeout"] = "5"
+            params.setdefault("application_name", "one-school")
+            self._pool = ConnectionPool(
+                make_conninfo(**params), kwargs={"autocommit": True, "prepare_threshold": None},
+                min_size=0, max_size=4, timeout=8, max_idle=60, max_lifetime=300,
+                reconnect_timeout=8, open=False, name="one-db",
+            )
+            self._pool.open()
+        except (psycopg.Error, ValueError):
+            raise RuntimeError("Database connection configuration is invalid") from None
+        try:
+            self._initialize_schema()
+        except Exception:
+            self.close()
+            raise
+
+    def _classify(self, error):
+        if isinstance(error, self._psycopg.Error):
+            if error.sqlstate in {"23505", "40001", "40P01", "55P03"}:
+                return Conflict("record has changed or already exists; refresh and retry")
         return StoreUnavailable("storage temporarily unavailable")
 
-    def get(self, scope, collection, id):
+    def _initialize_schema(self):
         try:
-            response = self.client.get_item(TableName=self.table_name,
-                                            Key=self._key(partition(scope, collection), valid_id(id)),
-                                            ConsistentRead=True)
-            return self._decode(response.get("Item"))
-        except (ValueError, StoreError):
-            raise
-        except Exception as exc:
-            raise self._classify(exc) from exc
+            with self._pool.connection() as conn:
+                with conn.transaction():
+                    # Concurrent cold starts may encounter a fresh database.
+                    # A transaction-level advisory lock is safe with pooled
+                    # connections and releases automatically on rollback.
+                    conn.execute("SELECT pg_advisory_xact_lock(7270468202601)")
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS public.one_documents (
+                            pk TEXT NOT NULL,
+                            sk TEXT NOT NULL,
+                            version BIGINT NOT NULL CHECK (version > 0),
+                            payload TEXT NOT NULL,
+                            expires_at BIGINT,
+                            PRIMARY KEY (pk, sk)
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE INDEX IF NOT EXISTS one_documents_expiry
+                        ON public.one_documents (expires_at)
+                        WHERE expires_at IS NOT NULL
+                    """)
+        except (self._psycopg.Error, self._pool_timeout) as exc:
+            raise self._classify(exc) from None
+
+    @staticmethod
+    def _get(conn, pk: str, sk: str, *, lock=False):
+        query = "SELECT payload FROM public.one_documents WHERE pk=%s AND sk=%s"
+        if lock:
+            query += " FOR UPDATE"
+        row = conn.execute(query, (pk, sk)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def get(self, scope, collection, id):
+        pk, sk = partition(scope, collection), valid_id(id)
+        try:
+            with self._pool.connection() as conn:
+                return self._get(conn, pk, sk)
+        except (self._psycopg.Error, self._pool_timeout) as exc:
+            raise self._classify(exc) from None
 
     def list(self, scope, collection):
-        query = {"TableName": self.table_name,
-                 "KeyConditionExpression": "pk = :partition",
-                 "ExpressionAttributeValues": {":partition": {"S": partition(scope, collection)}},
-                 "ConsistentRead": True}
-        results = []
+        pk = partition(scope, collection)
         try:
-            while True:
-                page = self.client.query(**query)
-                results.extend(self._decode(item) for item in page.get("Items", []))
-                key = page.get("LastEvaluatedKey")
-                if not key:
-                    return results
-                query["ExclusiveStartKey"] = key
-        except (ValueError, StoreError):
-            raise
-        except Exception as exc:
-            raise self._classify(exc) from exc
+            with self._pool.connection() as conn:
+                rows = conn.execute(
+                    "SELECT payload FROM public.one_documents WHERE pk=%s ORDER BY sk", (pk,)
+                ).fetchall()
+                return [json.loads(row[0]) for row in rows]
+        except (self._psycopg.Error, self._pool_timeout) as exc:
+            raise self._classify(exc) from None
 
     def create(self, scope, collection, doc, id=None):
-        result = new_doc(doc, id)
-        try:
-            self.client.put_item(
-                TableName=self.table_name, Item=self._item(partition(scope, collection), result),
-                ConditionExpression="attribute_not_exists(pk)",
-            )
-            return result
-        except Exception as exc:
-            raise self._classify(exc) from exc
+        return self.transact([{"op": "create", "scope": scope, "collection": collection,
+                               "id": id if id is not None else str(uuid.uuid4()), "doc": doc}])[0]
 
     def update(self, scope, collection, id, changes, expected_version=None):
-        # Even a blind patch is a read-modify-CAS, with bounded retry.
-        attempts = 1 if expected_version is not None else 5
-        for attempt in range(attempts):
-            previous = self.get(scope, collection, id)
-            if previous is None:
-                raise NotFound("record not found")
-            result = changed_doc(previous, changes, expected_version)
-            try:
-                self.client.put_item(
-                    TableName=self.table_name, Item=self._item(partition(scope, collection), result),
-                    ConditionExpression="#v = :previous", ExpressionAttributeNames={"#v": "version"},
-                    ExpressionAttributeValues={":previous": {"N": str(previous["version"])}},
-                )
-                return result
-            except Exception as exc:
-                mapped = self._classify(exc)
-                if not isinstance(mapped, Conflict) or attempt == attempts - 1:
-                    raise mapped from exc
-        raise Conflict("record has changed; refresh and retry")
+        return self.transact([{"op": "update", "scope": scope, "collection": collection,
+                               "id": id, "changes": changes,
+                               "expected_version": expected_version}])[0]
 
     def delete(self, scope, collection, id):
-        try:
-            self.client.delete_item(
-                TableName=self.table_name, Key=self._key(partition(scope, collection), valid_id(id)),
-            )
-        except Exception as exc:
-            raise self._classify(exc) from exc
+        self.transact([{"op": "delete", "scope": scope, "collection": collection, "id": id}])
 
-    def transact(self, operations: list[dict]) -> list[dict | None]:
+    def transact(self, operations):
         validate_ops(operations)
-        items, results = [], []
-        for op in operations:
-            pk, sk = partition(op["scope"], op["collection"]), op["id"]
-            if op["op"] == "create":
-                result = new_doc(op["doc"], sk)
-                items.append({"Put": {
-                    "TableName": self.table_name, "Item": self._item(pk, result),
-                    "ConditionExpression": "attribute_not_exists(pk)",
-                }})
-            elif op["op"] == "update":
-                previous = self.get(op["scope"], op["collection"], sk)
-                if previous is None:
-                    raise NotFound("record not found")
-                result = changed_doc(previous, op["changes"], op.get("expected_version"))
-                items.append({"Put": {
-                    "TableName": self.table_name, "Item": self._item(pk, result),
-                    "ConditionExpression": "#v = :previous",
-                    "ExpressionAttributeNames": {"#v": "version"},
-                    "ExpressionAttributeValues": {":previous": {"N": str(previous["version"])}},
-                }})
-            else:
-                params = {"TableName": self.table_name, "Key": self._key(pk, sk)}
-                expected = op.get("expected_version")
-                if expected is not None:
-                    params.update(ConditionExpression="#v = :previous",
-                                  ExpressionAttributeNames={"#v": "version"},
-                                  ExpressionAttributeValues={":previous": {"N": str(expected)}})
-                items.append({"Delete": params})
-                result = None
-            results.append(result)
+        results = [None] * len(operations)
+        # Acquire locks in a stable order to avoid opposite-order deadlocks.
+        # Preserve result ordering expected by existing router callers.
+        ordered = sorted(enumerate(operations),
+                         key=lambda op: (partition(op[1]["scope"], op[1]["collection"]), op[1]["id"]))
         try:
-            self.client.transact_write_items(TransactItems=items)
+            with self._pool.connection() as conn:
+                with conn.transaction():
+                    for index, op in ordered:
+                        pk, sk = partition(op["scope"], op["collection"]), valid_id(op["id"])
+                        if op["op"] == "create":
+                            result = new_doc(op["doc"], sk)
+                            cursor = conn.execute(
+                                """INSERT INTO public.one_documents(pk,sk,version,payload,expires_at)
+                                   VALUES (%s,%s,%s,%s,%s) ON CONFLICT(pk,sk) DO NOTHING""",
+                                (pk, sk, result["version"], json_doc(result), expiry_for(pk, result)),
+                            )
+                            if cursor.rowcount != 1:
+                                raise Conflict("record already exists")
+                        elif op["op"] == "update":
+                            before = self._get(conn, pk, sk, lock=True)
+                            if before is None:
+                                raise NotFound("record not found")
+                            result = changed_doc(before, op["changes"], op.get("expected_version"))
+                            cursor = conn.execute(
+                                """UPDATE public.one_documents SET version=%s,payload=%s,expires_at=%s
+                                   WHERE pk=%s AND sk=%s AND version=%s""",
+                                (result["version"], json_doc(result), expiry_for(pk, result),
+                                 pk, sk, before["version"]),
+                            )
+                            if cursor.rowcount != 1:
+                                raise Conflict("record has changed; refresh and retry")
+                        else:
+                            expected = op.get("expected_version")
+                            if expected is None:
+                                conn.execute("DELETE FROM public.one_documents WHERE pk=%s AND sk=%s", (pk, sk))
+                            else:
+                                cursor = conn.execute(
+                                    "DELETE FROM public.one_documents WHERE pk=%s AND sk=%s AND version=%s",
+                                    (pk, sk, expected),
+                                )
+                                if cursor.rowcount != 1:
+                                    raise Conflict("record has changed; refresh and retry")
+                            result = None
+                        results[index] = result
+                # Best-effort, bounded TTL cleanup runs after the mutation has
+                # committed, so a cleanup problem cannot roll back the write.
+                self._maintain(conn)
             return results
-        except Exception as exc:
-            raise self._classify(exc) from exc
+        except (self._psycopg.Error, self._pool_timeout) as exc:
+            raise self._classify(exc) from None
+
+    def _maintain(self, conn):
+        now = time.monotonic()
+        if now < self._next_maintenance or not self._maintenance_lock.acquire(blocking=False):
+            return
+        try:
+            if now < self._next_maintenance:
+                return
+            self._next_maintenance = now + 60
+            cutoff = int(time.time()) - 86400
+            try:
+                with conn.transaction():
+                    conn.execute(
+                        """DELETE FROM public.one_documents AS target
+                           USING (SELECT pk,sk FROM public.one_documents
+                                  WHERE expires_at IS NOT NULL AND expires_at < %s
+                                  ORDER BY expires_at LIMIT 250 FOR UPDATE SKIP LOCKED) AS expired
+                           WHERE target.pk=expired.pk AND target.sk=expired.sk""", (cutoff,)
+                    )
+            except self._psycopg.Error:
+                # Session validity is checked at auth time, independently of
+                # physical expiry cleanup. Retry on a later request.
+                pass
+        finally:
+            self._maintenance_lock.release()
+
+    def close(self):
+        self._pool.close()
 
 
 def init_store() -> Store:
-    """Select persistent DynamoDB in AWS, SQLite only in local environments."""
-    table = os.getenv("ONE_TABLE", "").strip()
-    if table:
-        return DynamoStore(table)
-    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-        raise RuntimeError("ONE_TABLE is required in Lambda; ephemeral storage is unsafe")
+    """Hosted environments fail closed unless persistent PostgreSQL is configured."""
+    dsn = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip()
+    if dsn:
+        return PostgresStore(dsn)
+    if is_vercel() or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        raise RuntimeError("DATABASE_URL is required in hosted deployments; local storage is unsafe")
     path = os.getenv("ONE_DB") or os.getenv("ONE_DB_PATH") or "data/one.db"
     return SQLiteStore(path)

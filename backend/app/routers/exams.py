@@ -797,7 +797,7 @@ def publish_results(exam_id: str, request: Request, user: User):
             fail(409, f"{len(unresolved)} student record(s) still require grading or absence marks.")
         published_at = stamp()
         # Write immutable chunks first; no reader sees them before a single CAS commits their IDs.
-        # Chunks keep a large roster and UTF-8 text safely below DynamoDB item limits.
+        # Chunks keep a large roster and UTF-8 text safely below the document envelope size limit.
         publication_id = uuid4().hex
         keys = []
         try:

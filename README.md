@@ -1,6 +1,6 @@
-# ONE — School Operations Studio
+# ONE 1.1.0 — School Operations Studio
 
-A browser-first school management system built for the workflow of a single approved Indian school. ONE provides separate permission-scoped staff, student and guardian portals, a real FastAPI backend, persistent storage, and an AWS serverless deployment path.
+A browser-first school management system built for the workflow of a single approved Indian school. ONE provides separate permission-scoped staff, student and guardian portals, a real FastAPI backend, persistent storage, and a Vercel serverless deployment path.
 
 > **Pilot software, not a certified school records platform.** Use synthetic data until the school has established its data-processing basis, verified parent/guardian relationships where required, approved retention and backup policy, and completed a security and accessibility review. Never upload Aadhaar or unnecessary identity documents.
 
@@ -17,7 +17,7 @@ A browser-first school management system built for the workflow of a single appr
 | Student | Own profile, permitted classes, exams, published results and relevant notices/meetings. |
 | Parent/guardian | Linked child's permitted records, published results, fee/library views and private appointments. |
 
-The web frontend is HTML, CSS and JavaScript modules. Core font families are Inter, Manrope and Roboto; motion is decorative, respects reduced-motion preference, and uses locally hosted assets. The application server is Python FastAPI. Local mode uses SQLite; AWS mode uses DynamoDB, strongly consistent scoped queries and conditional updates. API Gateway serves the frontend and API under one HTTPS origin.
+The web frontend is HTML, CSS and JavaScript modules. Core font families are Inter, Manrope and Roboto; motion is decorative, respects reduced-motion preference, and uses locally hosted assets. The application server is Python FastAPI. Local mode uses SQLite; Vercel deployment uses persistent PostgreSQL (Neon-compatible), scoped queries, transactions and conditional revision checks. One Vercel FastAPI Function serves the API under the same HTTPS origin as the frontend.
 
 Online classes and meetings are scheduled inside ONE and join through school-specified HTTPS meeting links. A native video-conferencing server, payment gateway, government portal integration, SMS delivery, and biometric monitoring are deliberately not provided in this pilot.
 
@@ -44,33 +44,27 @@ For a clean test run, use a disposable SQLite database. Test data must be synthe
 pytest -q
 ```
 
-## Deploy on AWS
+## Deploy on Vercel
 
-See [infra/README.md](infra/README.md). Our minimal deployment uses AWS Lambda Python 3.12, API Gateway HTTP API, encrypted DynamoDB, Secrets Manager, private S3 artifact storage and 14-day CloudWatch logs. No hardcoded or public administrator password. Launch from authenticated AWS CloudShell:
+See the [Vercel deployment runbook](infra/README.md). Use the FastAPI framework preset with Python 3.12 and a separate persistent PostgreSQL database through the provider's free tier. Configure sensitive database and bootstrap secrets in Vercel Environment Variables before deploying. Verify an isolated preview first. Vercel Hobby is for personal, non-commercial projects; use synthetic pilot records until provider terms and school requirements have been reviewed.
 
-```bash
-git clone https://github.com/be-four/one.git
-cd one
-AWS_REGION=ap-south-1 bash infra/deploy.sh
-```
-
-Review the account/region and accept the explicit deployment prompt. It may use credits or incur charges; configure budgets and review Free plan eligibility first.
+No AWS deployment is required. A missing persistent database in Vercel must cause data requests and readiness to fail, not silently store school records on ephemeral disk.
 
 ## Architecture and constraints
 
 ```
  Mobile / desktop browser (same origin, secure cookie)
                   |
-     API Gateway HTTP API (AWS)
+     Vercel HTTPS routing / CDN
                   |
-             FastAPI / Lambda
+             FastAPI Vercel Function
                   |
   Tenant-scoped data store + role and record authorization
        |                    |
-  SQLite (local)      DynamoDB (production)
+  SQLite (local)      PostgreSQL (production)
 ```
 
-Every role is enforced by the backend, not merely by hidden buttons. Session cookies are opaque, HttpOnly, SameSite Strict, and secure on AWS. Mutations require a custom same-origin header; sensitive credentials are hashed with scrypt. Store mutations support optimistic revision checking and transactions with audit metadata. Production data never relies on Lambda's ephemeral filesystem.
+Every role is enforced by the backend, not merely by hidden buttons. Session cookies are opaque, HttpOnly, SameSite Strict, and secure on Vercel. Mutations require a custom same-origin header; sensitive credentials are hashed with scrypt. Store mutations support optimistic revision checking and transactions with audit metadata. Production data never relies on Vercel's ephemeral filesystem.
 
 The application is designed for one school with a tenant-scoped storage model for future controlled expansion. The study year, board, class/section and assessment configuration must be set by the school. Do not represent application-generated internal reports as government board certificates.
 

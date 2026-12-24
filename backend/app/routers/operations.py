@@ -423,7 +423,7 @@ def issue_book(book_id: str, body: IssueBook, request: Request, user: dict = Dep
         raise HTTPException(400, "Book is retired")
     if _current_loan(book):
         raise HTTPException(409, "This copy has already been issued")
-    # DynamoDB documents are bounded; keep a generous finite aggregate size.
+    # Document envelopes are bounded; keep a generous finite aggregate size.
     if len(loans) >= 300:
         raise HTTPException(409, "Accession history limit reached; contact the administrator for archival")
     loan = {"id": uuid4().hex, "request_id": body.request_id, "student_id": student["id"],

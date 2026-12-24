@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from backend.app.core.auth import bootstrap_admin, can_class, can_subject, current_user
-from backend.app.core.store import SQLiteStore, Conflict, NotFound, GLOBAL, DynamoStore, partition
+from backend.app.core.store import SQLiteStore, Conflict, NotFound, GLOBAL, expiry_for, init_store, partition
 from backend.app.routers.identity import router
 
 H = {"X-One-Action": "1"}
@@ -96,15 +96,22 @@ class StoreTests(unittest.TestCase):
             first.close()
             second.close()
 
-    def test_dynamo_keys_and_ttl_contract(self):
+    def test_postgres_keys_and_ttl_contract(self):
         document = {"id": "a", "version": 2, "expires_at": 12345, "amount": 12.25}
-        session_item = DynamoStore._item(partition(GLOBAL, "sessions"), document)
-        exam_item = DynamoStore._item(partition("school-1", "exams"), document)
-        self.assertEqual(session_item["pk"], {"S": "platform#sessions"})
-        self.assertEqual(session_item["sk"], {"S": "a"})
-        self.assertEqual(session_item["expires_at"], {"N": "12345"})
-        self.assertNotIn("expires_at", exam_item)
-        self.assertEqual(DynamoStore._decode(exam_item)["amount"], 12.25)
+        self.assertEqual(partition(GLOBAL, "sessions"), "platform#sessions")
+        self.assertEqual(expiry_for(partition(GLOBAL, "sessions"), document), 12345)
+        self.assertEqual(expiry_for(partition(GLOBAL, "rate_limits"), document), 12345)
+        self.assertIsNone(expiry_for(partition("school-1", "exams"), document))
+        self.assertIsNone(expiry_for(partition("school-1", "sessions"), document))
+
+    def test_vercel_requires_database(self):
+        with patch.dict(os.environ, {"VERCEL": "1", "ONE_DB": ":memory:"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
+                init_store()
+        with patch.dict(os.environ, {"ONE_DB": ":memory:"}, clear=True):
+            db = init_store()
+            self.assertIsInstance(db, SQLiteStore)
+            db.close()
 
 
 class IdentityTests(unittest.TestCase):

@@ -1,10 +1,14 @@
 """Real end-to-end HTTP paths with isolated synthetic school data.
 
-No dependency overrides, external accounts, credentials, network, or AWS writes.
+No dependency overrides, external accounts, credentials, or hosted writes.
 """
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
+import sys
+import time
 from datetime import date, timedelta
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,9 +23,8 @@ FUTURE = (date.today() + timedelta(days=30)).isoformat()
 
 @pytest.fixture
 def real_app(monkeypatch):
-    monkeypatch.delenv("ONE_TABLE", raising=False)
-    monkeypatch.delenv("ONE_ADMIN_SECRET_ARN", raising=False)
-    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    for key in ("VERCEL", "DATABASE_URL", "POSTGRES_URL", "ONE_COOKIE_SECURE", "AWS_LAMBDA_FUNCTION_NAME"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("ONE_DB", ":memory:")
     monkeypatch.setenv("ONE_ADMIN_USERNAME", "synthetic.admin")
     monkeypatch.setenv("ONE_ADMIN_PASSWORD", SYNTHETIC_TEMP)
@@ -210,22 +213,108 @@ def test_real_school_workflows(real_app):
         assert len(call(student,"GET","/api/results")) == 1
 
 
-def test_aws_httpapi_v2_handler(real_app):
-    """Exercise the same Mangum adapter used by AWS, but entirely in memory."""
-    from mangum import Mangum
-    handler = Mangum(real_app, lifespan="off")
-    def event(method, path, body=None):
-        return {"version":"2.0","routeKey":"$default","rawPath":path,"rawQueryString":"",
-            "headers":{"host":"example.execute-api.amazonaws.com","x-forwarded-proto":"https",
-                       "x-one-action":"1","content-type":"application/json",
-                       "origin":"https://example.execute-api.amazonaws.com"},
-            "requestContext":{"http":{"method":method,"path":path,"sourceIp":"203.0.113.7",
-                                      "protocol":"HTTP/1.1","userAgent":"integration-test"},
-                              "domainName":"example.execute-api.amazonaws.com","stage":"$default"},
-            "body":json.dumps(body) if body is not None else None,"isBase64Encoded":False}
-    assert handler(event("GET","/health/live"),{})["statusCode"] == 200
-    r = handler(event("POST","/api/auth/login",{"username":"synthetic.admin","password":SYNTHETIC_TEMP}),{})
-    assert r["statusCode"] == 200, r
-    assert json.loads(r["body"])["role"] == "platform_admin"
-    assert any("HttpOnly" in cookie and "Secure" in cookie and "SameSite=strict" in cookie
-               for cookie in r.get("cookies", [])), r
+def test_vercel_fastapi_entrypoint(real_app, monkeypatch):
+    """Hit the root ASGI app consumed by Vercel's FastAPI runtime."""
+    from app import app as deployed_entrypoint
+    from backend.app.main import app as main_app
+    assert deployed_entrypoint is main_app
+    with TestClient(deployed_entrypoint, base_url="https://testserver") as c:
+        assert c.get("/health/live").status_code == 200
+        assert c.get("/health/ready").status_code == 200
+        assert c.get("/").status_code == 200
+    # Emulate Vercel HTTPS termination: force secure cookies even when the
+    # platform's internal ASGI request scheme is reported as http.
+    monkeypatch.setenv("VERCEL", "1")
+    with TestClient(real_app, base_url="http://testserver") as c:
+        response = c.post("/api/auth/login",
+                          json={"username": "synthetic.admin", "password": SYNTHETIC_TEMP},
+                          headers={"X-One-Action": "1", "Origin": "https://testserver"})
+        assert response.status_code == 200
+        assert response.json()["role"] == "platform_admin"
+        cookie = response.headers["set-cookie"]
+        assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=strict" in cookie
+        payload = {"username": "synthetic.admin", "password": SYNTHETIC_TEMP}
+        for headers in (
+            {"X-One-Action": "1", "Origin": "http://testserver"},
+            {"X-One-Action": "1", "Origin": "https://foreign.example", "X-Forwarded-Host":"foreign.example"},
+            {"X-One-Action": "1", "Origin": "https://testserver", "Sec-Fetch-Site":"cross-site"},
+        ):
+            blocked = c.post("/api/auth/login", json=payload, headers=headers)
+            assert blocked.status_code == 403
+            assert blocked.headers["Cache-Control"] == "no-store"
+
+
+def test_vercel_build_import_without_database():
+    env = {k:v for k,v in os.environ.items() if k not in
+           {"DATABASE_URL","POSTGRES_URL","ONE_ADMIN_USERNAME","ONE_ADMIN_PASSWORD","ONE_DB"}}
+    env["VERCEL"] = "1"
+    process = subprocess.run(
+        [sys.executable, "-c", "from app import app; assert app.state.store is None; assert not app.state.store_initialized"],
+        env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert process.returncode == 0, process.stderr
+
+
+def test_runtime_database_init_lazy_and_fail_closed(monkeypatch):
+    from backend.app import main
+    monkeypatch.setenv("VERCEL", "1")
+    calls = []
+    def unavailable():
+        calls.append("init")
+        raise RuntimeError("Sensitive-DATABASE-URL-Do-Not-Expose")
+    monkeypatch.setattr(main, "init_store", unavailable)
+    app = main.create_app()
+    with TestClient(app, base_url="http://testserver") as c:
+        assert c.get("/health/live").status_code == 200
+        assert c.get("/").status_code == 200
+        assert calls == []
+        assert c.post("/api/auth/login", json={}).status_code == 403
+        assert calls == []
+        r = c.get("/health/ready")
+        assert r.status_code == 503 and "Sensitive-DATABASE" not in r.text
+        assert r.headers["Cache-Control"] == "no-store"
+        assert r.headers["Strict-Transport-Security"] == "max-age=31536000"
+        r = c.get("/api/auth/me")
+        assert r.status_code == 503 and calls == ["init"]
+        assert app.state.store is None and not app.state.store_initialized
+
+        # Simulate a later successful runtime connection; retry backoff is
+        # explicitly passed instead of sleeping in the deterministic test.
+        supplied = SQLiteStore(":memory:")
+        try:
+            monkeypatch.setattr(main, "init_store", lambda: supplied)
+            monkeypatch.setattr(main, "bootstrap_admin", lambda candidate: None)
+            app.state.store_retry_after = 0
+            assert c.get("/health/ready").status_code == 200
+            assert app.state.store is supplied
+            assert app.state.store_initialized
+            assert c.get("/api/auth/me").status_code == 401
+        finally:
+            supplied.close()
+
+
+def test_concurrent_init_single_bootstrap(monkeypatch):
+    from backend.app import main
+    initialized = SQLiteStore(":memory:")
+    calls = []
+    def factory():
+        calls.append("connect")
+        time.sleep(.05)
+        return initialized
+    def bootstrap(candidate):
+        assert candidate is initialized
+        calls.append("bootstrap")
+        time.sleep(.05)
+    monkeypatch.setattr(main, "init_store", factory)
+    monkeypatch.setattr(main, "bootstrap_admin", bootstrap)
+    app = main.create_app()
+    def ready(_):
+        with TestClient(app, base_url="http://testserver") as c:
+            return c.get("/health/ready").status_code
+    try:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            assert list(pool.map(ready, range(5))) == [200] * 5
+        assert calls == ["connect", "bootstrap"]
+        assert app.state.store is initialized
+    finally:
+        initialized.close()

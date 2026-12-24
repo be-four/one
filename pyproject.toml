@@ -1,0 +1,9 @@
+[tool.vercel]
+entrypoint = "app:app"
+
+# All mounted content is public HTML/CSS/JS/illustrations; authenticated data
+# is never embedded. Keep the files in the function for local/runtime fallback.
+# Vercel headers mirror the ASGI middleware at CDN routes.
+[tool.vercel.fastapi.static]
+cdn = true
+exclude = false
