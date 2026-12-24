@@ -95,10 +95,10 @@ object BillingFlow {
         }
     }
     fun summary(activity:MainActivity,plan:BillingPlan):LinearLayout=Ui.card(activity).apply{
-        background=Ui.round(Ui.SOFT,20f,null,activity)
-        addView(Ui.text(activity,"SCHOOL PLAN",11,Ui.BRAND,true).apply{letterSpacing=.1f})
-        addView(Ui.space(activity,8));addView(Ui.text(activity,plan.name,23,Ui.INK,true))
-        addView(Ui.space(activity,5));addView(Ui.text(activity,price(plan.amount,plan.currency),29,Ui.BRAND,true))
+        background=Ui.round(Ui.SURFACE,24f,Ui.LINE,activity)
+        addView(Ui.eyebrow(activity,when(plan.id){"starter"->"STARTER";"essential"->"ESSENTIAL";"premium"->"PREMIUM";else->"SCHOOL PLAN"},when(plan.id){"essential"->Ui.BLUE;"premium"->Ui.LILAC;else->Ui.BRAND}))
+        addView(Ui.space(activity,14));addView(Ui.text(activity,price(plan.amount,plan.currency),42,Ui.INK,true).apply{typeface=Ui.displayFont(activity);letterSpacing=-.045f})
+        addView(Ui.space(activity,5));addView(Ui.text(activity,"One school · "+plan.name,14,Ui.MUTED));addView(Ui.space(activity,18));addView(Ui.divider(activity));addView(Ui.space(activity,12))
         val labels=mapOf("students" to "Students","max_students" to "Students","staff" to "Staff accounts","max_staff" to "Staff accounts",
             "classes" to "Classes","max_classes" to "Classes","storage_mb" to "Storage (MB)")
         val keys=plan.limits.keys()

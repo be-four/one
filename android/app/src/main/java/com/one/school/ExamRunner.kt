@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.ProgressBar
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +49,8 @@ object ExamRunner {
         private var expired = false
         private lateinit var root: LinearLayout
         private lateinit var clock: TextView
+        private lateinit var progressLabel: TextView
+        private lateinit var answerProgress: ProgressBar
         private lateinit var state: TextView
         private lateinit var saveButton: Button
         private lateinit var submitButton: Button
@@ -103,13 +106,28 @@ object ExamRunner {
             }
 
             val summary = Ui.card(activity)
-            clock = Ui.text(activity, "Calculating time…", 25f, Ui.BRAND, true)
+            clock = Ui.text(activity, "Calculating time…", 32f, Ui.BRAND, true).apply{
+                typeface=Ui.displayFont(activity)
+                letterSpacing=-.04f
+            }
             clock.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
             summary.addView(Ui.text(activity, "EXAM WINDOW", 12f, Ui.MUTED, true))
             summary.addView(Ui.space(activity, 7))
             summary.addView(clock)
             summary.addView(Ui.space(activity, 8))
-            summary.addView(Ui.text(activity, "${questions.length()} questions · Save regularly · One final submission", 14f, Ui.MUTED))
+            summary.addView(Ui.text(activity, "${questions.length()} questions · One final submission", 14f, Ui.MUTED))
+            summary.addView(Ui.space(activity,18))
+            progressLabel=Ui.text(activity,"Answer progress",13,Ui.INK,true)
+            summary.addView(progressLabel)
+            summary.addView(Ui.space(activity,7))
+            answerProgress=ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal).apply {
+                max=questions.length()
+                progressTintList=ColorStateList.valueOf(Ui.BRAND)
+                progressBackgroundTintList=ColorStateList.valueOf(Ui.LINE)
+                layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,Ui.dp(activity,8))
+                contentDescription="Answered questions"
+            }
+            summary.addView(answerProgress)
             root.addView(summary)
             root.addView(Ui.space(activity))
 
@@ -179,6 +197,7 @@ object ExamRunner {
                 root.addView(Ui.space(activity))
             }
 
+            updateAnswerProgress()
             state = Ui.text(activity, "Draft loaded. Autosave is enabled every 10 seconds.", 14f, Ui.MUTED)
             state.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             root.addView(state)
@@ -201,7 +220,14 @@ object ExamRunner {
         private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing &&
             ::root.isInitialized && root.isAttachedToWindow
 
+        private fun updateAnswerProgress(){
+            if(!::answerProgress.isInitialized || !::progressLabel.isInitialized)return
+            val count=answers.values.count{ !it().isNullOrBlank() }
+            answerProgress.progress=count
+            progressLabel.text="$count of ${answerProgress.max} answered"
+        }
         private fun changed() {
+            updateAnswerProgress()
             if (::state.isInitialized && !finished && !busy && !expired) state.text = "Unsaved changes…"
         }
 

@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private fun mark():TextView = Ui.text(this,"O",22,Ui.ACCENT_TEXT,true).apply {
         gravity=Gravity.CENTER
         typeface=Ui.displayFont(this@MainActivity)
-        background=Ui.round(Ui.BRAND,12f,null,this@MainActivity)
+        background=Ui.round(Ui.BRAND,16f,null,this@MainActivity)
         layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,42),Ui.dp(this@MainActivity,42)).apply {
             marginEnd=Ui.dp(this@MainActivity,10)
         }
@@ -83,41 +83,58 @@ class MainActivity : Activity() {
 
     private fun heading(value:String,size:Int=24):TextView = Ui.text(this,value,size,Ui.INK,true).apply {
         if(Build.VERSION.SDK_INT>=28) isAccessibilityHeading=true
-        letterSpacing=-0.025f
+        typeface=Ui.displayFont(this@MainActivity)
+        letterSpacing=-0.035f
     }
 
     private fun actionBar(back:Boolean):LinearLayout {
         val toolbar=Ui.row(this).apply {
-            setPadding(Ui.dp(this@MainActivity,18),Ui.dp(this@MainActivity,12),Ui.dp(this@MainActivity,18),Ui.dp(this@MainActivity,12))
+            setPadding(Ui.dp(this@MainActivity,22),Ui.dp(this@MainActivity,10),Ui.dp(this@MainActivity,22),Ui.dp(this@MainActivity,10))
             setBackgroundColor(Ui.CANVAS)
         }
         if(back) {
-            val arrow=Ui.button(this,"‹",false){ goBack() }.apply {
-                setTextSize(26f); contentDescription="Back"
-                layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,48),Ui.dp(this@MainActivity,48)).apply{marginEnd=Ui.dp(this@MainActivity,10)}
-                setPadding(0,0,0,0)
-            }
-            toolbar.addView(arrow)
-        } else toolbar.addView(mark())
-        val labels=Ui.vertical(this).apply {
-            addView(Ui.text(this@MainActivity,"ONE",22,Ui.INK,true).apply{letterSpacing=-.055f})
-            addView(Ui.text(this@MainActivity,"SCHOOL OPERATIONS",10,Ui.MUTED,true).apply{letterSpacing=.12f})
-            layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
-        }
-        toolbar.addView(labels)
-        if(user!=null&&!forced()){
-            val initial=name().trim().take(1).uppercase().ifBlank{"O"}
-            val profile=Ui.button(this,initial,false){ showProfile() }.apply {
-                contentDescription="Open account"
-                setTextSize(17f)
-                setPadding(0,0,0,0)
-                background=Ui.ripple(this@MainActivity,Ui.SOFT,14f)
-                setTextColor(Ui.BRAND)
+            toolbar.addView(Ui.button(this,"‹",false){goBack()}.apply{
+                setTextSize(29f);contentDescription="Back";setPadding(0,0,0,0)
                 layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,48),Ui.dp(this@MainActivity,48))
-            }
-            toolbar.addView(profile)
+            })
+        }else{
+            toolbar.addView(mark())
+            toolbar.addView(Ui.text(this,"ONE",24,Ui.INK,true).apply{
+                typeface=Ui.displayFont(this@MainActivity);letterSpacing=-.045f
+                layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+        }
+        toolbar.addView(View(this).apply{layoutParams=LinearLayout.LayoutParams(0,1,1f)})
+        if(user!=null&&!forced()&&destination in setOf("home","tools")){
+            toolbar.addView(Ui.button(this,name().trim().take(1).uppercase().ifBlank{"O"},false){showProfile()}.apply{
+                contentDescription="Open account";setTextSize(18f);setPadding(0,0,0,0)
+                background=Ui.ripple(this@MainActivity,Ui.SOFT,100f,Ui.LINE);setTextColor(Ui.BRAND)
+                layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,48),Ui.dp(this@MainActivity,48))
+            })
         }
         return toolbar
+    }
+
+    /** Fixed, accessible bottom navigation; not displayed during forms or exams. */
+    private fun navigation():LinearLayout=Ui.row(this).apply{
+        setPadding(Ui.dp(this@MainActivity,16),Ui.dp(this@MainActivity,12),Ui.dp(this@MainActivity,16),Ui.dp(this@MainActivity,9))
+        setBackgroundColor(Ui.CANVAS)
+        listOf("Home" to "home","Tools" to "tools","Account" to "profile").forEach{(title,target)->
+            val active=destination==target
+            addView(Ui.vertical(this@MainActivity).apply{
+                gravity=Gravity.CENTER
+                layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
+                isClickable=true;isFocusable=true;isSelected=active
+                contentDescription=title
+                background=Ui.ripple(this@MainActivity,Ui.CANVAS,16f)
+                addView(ModuleGlyph(this@MainActivity,title,Ui.MUTED,active).apply{
+                    layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,54),Ui.dp(this@MainActivity,54))
+                })
+                addView(Ui.space(this@MainActivity,6))
+                addView(Ui.text(this@MainActivity,title,12,if(active)Ui.INK else Ui.MUTED,active).apply{gravity=Gravity.CENTER})
+                setOnClickListener{if(!active)when(target){"home"->showHome();"tools"->showTools();else->showProfile()}}
+            })
+        }
     }
 
     /** Creates one native scrolling screen; caller supplies its real controls. */
@@ -139,11 +156,6 @@ class MainActivity : Activity() {
             }
         }
         frame.addView(actionBar(back))
-        val rule=View(this).apply {
-            setBackgroundColor(Ui.LINE)
-            layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,Ui.dp(this@MainActivity,1))
-        }
-        frame.addView(rule)
         val scroll=ScrollView(this).apply {
             isFillViewport=true
             clipToPadding=false
@@ -154,17 +166,18 @@ class MainActivity : Activity() {
             layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val content=Ui.vertical(this).apply {
-            val pad=Ui.dp(this@MainActivity,18)
-            setPadding(pad,Ui.dp(this@MainActivity,24),pad,Ui.dp(this@MainActivity,30))
+            val pad=Ui.dp(this@MainActivity,22)
+            setPadding(pad,Ui.dp(this@MainActivity,14),pad,Ui.dp(this@MainActivity,30))
             layoutParams=FrameLayout.LayoutParams(contentWidth(this),ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.TOP or Gravity.CENTER_HORIZONTAL)
         }
-        content.addView(heading(title,30))
+        content.addView(heading(title,32))
         if(subtitle.isNotBlank()){
             content.addView(Ui.space(this,7))
             content.addView(Ui.text(this,subtitle,14,Ui.MUTED))
         }
-        content.addView(Ui.space(this,21))
+        content.addView(Ui.space(this,26))
         wrap.addView(content);scroll.addView(wrap);frame.addView(scroll)
+        if(user!=null&&!forced()&&destination in setOf("home","tools","profile")){frame.addView(Ui.divider(this));frame.addView(navigation())}
         setContentView(frame)
         // Small, one-shot native animation with no perpetual animation while reading.
         if(Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()){
@@ -205,17 +218,10 @@ class MainActivity : Activity() {
             if(studentOnly)"Access your class, lessons, exams and school notices." else "Your school, in one secure workspace.",
             studentOnly
         )
-        val intro=Ui.card(this).apply {
-            background=Ui.round(Ui.SOFT,20f,null,this@MainActivity)
-            addView(Ui.text(this@MainActivity,if(studentOnly)"ONE / STUDENT" else "ONE / WORKSPACE",11,Ui.BRAND,true).apply{letterSpacing=.10f})
-            addView(Ui.space(this@MainActivity,9))
-            addView(heading(if(studentOnly)"Your classroom, connected." else "A better school day.",23))
-            addView(Ui.space(this@MainActivity,7))
-            addView(Ui.text(this@MainActivity,if(studentOnly)"Use the student username and password provided by your school. You can only access your own records and assigned class." else "Staff, administrators and guardians can sign in with their individual school-issued credentials.",14,Ui.MUTED))
-        }
-        root.addView(intro);root.addView(Ui.space(this,18))
         val form=Ui.card(this);root.addView(form)
-        form.addView(heading(if(studentOnly)"Student account" else "Staff & guardian sign in",22));form.addView(Ui.space(this,16))
+        form.addView(Ui.eyebrow(this,if(studentOnly)"STUDENT ACCOUNT" else "STAFF & GUARDIANS",Ui.BRAND))
+        form.addView(Ui.space(this,20))
+        form.addView(heading("Sign in",26));form.addView(Ui.space(this,18))
         val username=putLabel(form,"Username",if(studentOnly)"Student username" else "School username").apply {
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             if(Build.VERSION.SDK_INT>=26)setAutofillHints(View.AUTOFILL_HINT_USERNAME)
@@ -256,19 +262,23 @@ class MainActivity : Activity() {
         }
         form.addView(signIn)
         form.addView(Ui.space(this,15));form.addView(Ui.text(this,"Forgot your password? Ask your school principal or administrator.",12,Ui.MUTED))
-        root.addView(Ui.space(this,14))
-        if(studentOnly){
-            root.addView(Ui.button(this,"Staff & guardian sign in",false){Api.clearSession();showLogin()})
-        }else{
-            root.addView(Ui.button(this,"Student sign in",false){Api.clearSession();showLogin(true)})
-            root.addView(Ui.space(this,10))
-            root.addView(Ui.button(this,"Register a new school",false){Api.clearSession();showPlans()})
-            root.addView(Ui.space(this,10))
-            root.addView(Ui.button(this,"Try test school registration",false){Api.clearSession();showPlans(true)})
-            root.addView(Ui.space(this,10))
-            root.addView(Ui.button(this,"Resume school application",false){Api.clearSession();showRecovery()})
-            root.addView(Ui.space(this,10))
-            root.addView(Ui.button(this,"Resume test school application",false){Api.clearSession();showRecovery(true)})
+        root.addView(Ui.space(this,20))
+        val other=Ui.card(this);root.addView(other)
+        other.addView(Ui.actionRow(this,if(studentOnly)"Staff & guardian sign in" else "Student sign in",
+            if(studentOnly)"Use your school-issued staff or guardian account" else "Lessons, exams and class notices","Student"){Api.clearSession();showLogin(!studentOnly)})
+        if(!studentOnly){
+            root.addView(Ui.space(this,24))
+            root.addView(Ui.section(this,"School registration"));root.addView(Ui.space(this,12))
+            val enrollment=Ui.card(this);root.addView(enrollment)
+            enrollment.addView(Ui.actionRow(this,"Register a new school","Choose a school plan","School"){Api.clearSession();showPlans()})
+            enrollment.addView(Ui.divider(this))
+            enrollment.addView(Ui.actionRow(this,"Resume application","Check a submitted registration","Documents"){Api.clearSession();showRecovery()})
+            root.addView(Ui.space(this,12))
+            val sandbox=Ui.card(this);root.addView(sandbox)
+            sandbox.addView(Ui.eyebrow(this,"SANDBOX",Ui.GOLD));sandbox.addView(Ui.space(this,8))
+            sandbox.addView(Ui.actionRow(this,"Try test school registration","No real money · use fictional details","Test"){Api.clearSession();showPlans(true)})
+            sandbox.addView(Ui.divider(this))
+            sandbox.addView(Ui.actionRow(this,"Resume test application","Restore a sandbox checkout","Documents"){Api.clearSession();showRecovery(true)})
         }
         root.addView(Ui.space(this,18))
         root.addView(Ui.text(this,"School accounts are issued only after authorized approval. Never share credentials.",12,Ui.MUTED).apply{gravity=Gravity.CENTER})
@@ -369,118 +379,177 @@ class MainActivity : Activity() {
         form.addView(submit)
     }
 
-    fun showHome() {
-        val current=user ?: return showLogin()
+    private data class ToolTile(val title:String,val subtitle:String,val feature:String?,val accent:Int,val open:()->Unit)
+    private var featureReturnDestination="home"
+    private fun toolColor(title:String):Int=when{
+        title.contains("fee",true)->Ui.GOLD
+        title.contains("exam",true)||title.contains("result",true)||title.contains("grade",true)->Ui.LILAC
+        title.contains("library",true)||title.contains("timetable",true)->Ui.BLUE
+        else->Ui.BRAND
+    }
+    private fun toolsForAccount():List<ToolTile>{
+        val pages=pagesFor(role())
+        val order=when(role()){
+            "student"->listOf("Examinations","Announcements","Timetable","Assignments","Published results","Attendance","Student profile","Classes & subjects")
+            "principal"->listOf("Students","Attendance","Staff accounts","Announcements","Classes & subjects","Examinations")
+            "class_teacher","subject_teacher"->listOf("Attendance","Timetable","Assignments","Examinations","Announcements")
+            else->emptyList()
+        }
+        val ordered=if(order.isEmpty())pages else pages.sortedBy{p->order.indexOf(p.title).let{if(it<0)order.size else it}}
+        val tiles=ordered.map{p->ToolTile(p.title,p.actions.size.toString()+" "+(if(p.actions.size==1)"action" else "actions"),pageFeature(p),toolColor(p.title)){showPage(p)}}
+        return if(ChatRoom.allowed(role()))tiles+ToolTile("Class conversations","Your class group","chat",Ui.BLUE){showChatRooms()} else tiles
+    }
+    private fun tile(item:ToolTile):LinearLayout=Ui.card(this).apply{
+        minimumHeight=Ui.dp(this@MainActivity,148)
+        background=Ui.ripple(this@MainActivity,Ui.SURFACE,24f,Ui.LINE)
+        isClickable=true;isFocusable=true
+        setOnClickListener{item.open()}
+        addView(ModuleGlyph(this@MainActivity,item.title,item.accent).apply{
+            layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,46),Ui.dp(this@MainActivity,46))
+        })
+        addView(Ui.space(this@MainActivity,18))
+        addView(Ui.text(this@MainActivity,item.title,17,Ui.INK,true).apply{letterSpacing=-.02f})
+        addView(Ui.space(this@MainActivity,6))
+        addView(Ui.text(this@MainActivity,item.subtitle,12,Ui.MUTED))
+    }
+    private fun tileGrid(container:LinearLayout,items:List<ToolTile>,searching:Boolean=false){
+        container.removeAllViews()
+        if(items.isEmpty()){
+            container.addView(Ui.card(this).apply{
+                addView(Ui.text(this@MainActivity,if(searching)"No matching tools" else "No tools are available",17,Ui.INK,true))
+                addView(Ui.space(this@MainActivity,6))
+                addView(Ui.text(this@MainActivity,if(searching)"Try a different search term." else "Contact your school administrator to check account access.",13,Ui.MUTED))
+            })
+            return
+        }
+        val columns=if(resources.configuration.screenWidthDp<340||resources.configuration.fontScale>1.25f)1 else 2
+        items.chunked(columns).forEachIndexed{index,pair->
+            if(index>0)container.addView(Ui.space(this,12))
+            val row=Ui.row(this).apply{gravity=Gravity.TOP}
+            pair.forEachIndexed{i,item->
+                row.addView(tile(item).apply{
+                    layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f).apply{
+                        if(i>0)marginStart=Ui.dp(this@MainActivity,12)
+                    }
+                })
+            }
+            container.addView(row)
+        }
+    }
+    private fun addPlanDetails(card:LinearLayout,data:JSONObject){
+        card.removeAllViews()
+        val plan=data.optString("plan","legacy")
+        card.addView(Ui.eyebrow(this,"YOUR SCHOOL PLAN",Ui.BRAND))
+        card.addView(Ui.space(this,10))
+        card.addView(heading(if(plan=="legacy")"Existing school" else plan.replaceFirstChar{it.uppercase()},25))
+        card.addView(Ui.space(this,6))
+        card.addView(Ui.text(this,"School-wide access · no individual payment",13,Ui.MUTED))
+        val limits=data.optJSONObject("limits")
+        val usage=data.optJSONObject("usage")
+        val labels=mapOf("students" to "Students","classes" to "Classes","staff" to "Staff","logical_storage_bytes" to "Record storage")
+        limits?.let { values ->
+            for((key,label) in labels){
+                if(values.isNull(key)||!values.has(key))continue
+                val max=values.optLong(key)
+                val used=if(usage!=null&&usage.has(key))usage.optLong(key) else null
+                fun fmt(v:Long)=if(key=="logical_storage_bytes")String.format(java.util.Locale.US,"%.1f MiB",v/1048576.0) else v.toString()
+                card.addView(Ui.space(this,12))
+                val row=Ui.row(this)
+                row.addView(Ui.text(this,label,13,Ui.MUTED).apply{layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)})
+                row.addView(Ui.text(this,(used?.let{fmt(it)+" / "}?:"")+fmt(max),13,Ui.INK,true).apply{
+                    layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT)
+                })
+                card.addView(row)
+                if(used!=null&&max>0){
+                    val progress=android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+                        this.max=1000;this.progress=(used.toDouble()/max.toDouble()*1000).coerceIn(0.0,1000.0).toInt()
+                        progressTintList=android.content.res.ColorStateList.valueOf(Ui.BRAND)
+                        progressBackgroundTintList=android.content.res.ColorStateList.valueOf(Ui.LINE)
+                        layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,Ui.dp(this@MainActivity,6))
+                        contentDescription=label+" usage"
+                    }
+                    card.addView(Ui.space(this,6));card.addView(progress)
+                }
+            }
+        }
+    }
+    fun showHome(){showWorkspace(false)}
+    private fun showTools(){showWorkspace(true)}
+    private fun showWorkspace(all:Boolean){
+        val current=user?:return showLogin()
         if(forced())return showPassword(true)
-        requestVersion++;destination="home"
-        val display=roleLabel(role())
-        val isStudent=role()=="student"
-        val root=screen(if(isStudent)"My classroom" else "Overview",if(isStudent)"Your school day, at a glance." else display+" workspace",false)
-        val banner=Ui.card(this).apply {
-            background=Ui.round(Color.rgb(23,50,83),20f,null,this@MainActivity)
-            addView(Ui.text(this@MainActivity,if(isStudent)"STUDENT SPACE" else "YOUR SCHOOL DAY",11,0xFFAAC3F5.toInt(),true).apply{letterSpacing=.12f})
-            addView(Ui.space(this@MainActivity,11))
-            addView(Ui.text(this@MainActivity,"Hello, "+name()+".",27,Color.WHITE,true))
-            addView(Ui.space(this@MainActivity,9))
-            addView(Ui.text(this@MainActivity,if(isStudent)"Open your lessons, check notices and stay connected with your class." else "Every task, record and conversation, within your authorized school workspace.",14,0xFFCDDAEF.toInt()))
+        requestVersion++;destination=if(all)"tools" else "home"
+        val date=java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM",java.util.Locale.ENGLISH))
+        val root=screen(if(all)"Your tools" else "Hi, "+name().trim().substringBefore(" "),
+            if(all)roleLabel(role())+" workspace" else date,false)
+        val scoped=role()!="platform_admin"&&current.optString("school_id").isNotBlank()
+        val items=toolsForAccount()
+        var visible=if(scoped) emptyList<ToolTile>() else items
+        var query=""
+        val grid=Ui.vertical(this)
+        val count=heading("—",42)
+        val planCard=if(scoped&&!all) Ui.card(this).apply{
+            addView(Ui.eyebrow(this@MainActivity,"YOUR SCHOOL PLAN",Ui.BRAND));addView(Ui.space(this@MainActivity,9))
+            addView(Ui.text(this@MainActivity,"Checking access…",14,Ui.MUTED))
+        } else null
+        fun updateGrid(){
+            val display=if(all)visible.filter{it.title.contains(query,true)} else visible.take(4)
+            count.text=visible.size.toString()
+            tileGrid(grid,display,all&&query.isNotBlank())
         }
-        root.addView(banner);root.addView(Ui.space(this,22))
-        val scoped=role()!="platform_admin" && current.optString("school_id").isNotBlank()
-        val gatedCards=mutableListOf<Pair<String,LinearLayout>>()
-        val planCard=if(scoped)Ui.card(this).apply{
-            addView(Ui.text(this@MainActivity,"SCHOOL PLAN",11,Ui.BRAND,true))
-            addView(Ui.space(this@MainActivity,7))
-            addView(Ui.text(this@MainActivity,"Checking school access…",14,Ui.MUTED))
-        }else null
-        if(planCard!=null){root.addView(planCard);root.addView(Ui.space(this,12))}
-        val allPages=pagesFor(current.optString("role"))
-        val order=listOf("Examinations","Announcements","Timetable","Assignments","Published results","Attendance","Student profile","Classes & subjects")
-        val pages=if(isStudent)allPages.sortedBy{p->order.indexOf(p.title).let{if(it<0)order.size else it}} else allPages
-        if(ChatRoom.allowed(role())){
-            val chat=Ui.card(this).apply{
-                background=Ui.ripple(this@MainActivity,Ui.SOFT,16f,Ui.LINE)
-                addView(Ui.text(this@MainActivity,"Class conversations",18,Ui.BRAND,true))
-                addView(Ui.space(this@MainActivity,5))
-                addView(Ui.text(this@MainActivity,"Messages and questions in your authorized class group.",13,Ui.INK))
-                isClickable=true;isFocusable=true
-                setOnClickListener{showChatRooms()}
-                contentDescription="Open class conversations"
+        if(!all){
+            val welcome=Ui.card(this).apply{
+                val row=Ui.row(this@MainActivity)
+                row.addView(Ui.eyebrow(this@MainActivity,roleLabel(role()),Ui.BRAND).apply{
+                    layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
+                })
+                row.addView(ModuleGlyph(this@MainActivity,"School").apply{
+                    layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,44),Ui.dp(this@MainActivity,44))
+                })
+                addView(row);addView(Ui.space(this@MainActivity,12));addView(count)
+                addView(Ui.text(this@MainActivity,"Available tools",14,Ui.MUTED));addView(Ui.space(this@MainActivity,22))
+                addView(Ui.button(this@MainActivity,"Explore your workspace  ›"){showTools()})
             }
-            gatedCards.add("chat" to chat)
-            root.addView(chat);root.addView(Ui.space(this,16))
+            root.addView(welcome);root.addView(Ui.space(this,26))
+            root.addView(Ui.section(this,if(role()=="student")"Your classroom" else "Quick actions"))
+            root.addView(Ui.space(this,12))
+        }else{
+            val search=Ui.input(this,"Find a school tool").apply{
+                inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                addTextChangedListener(object:android.text.TextWatcher{
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s?.toString()?.trim().orEmpty();updateGrid()}
+                    override fun afterTextChanged(s:android.text.Editable?){}
+                })
+            }
+            root.addView(search);root.addView(Ui.space(this,20))
         }
-        root.addView(heading(if(isStudent)"Learning tools" else "Your tools",22))
-        root.addView(Ui.space(this,6))
-        root.addView(Ui.text(this,if(isStudent)"Exams, school announcements, assignments and your timetable." else "Choose a module to view and manage records.",13,Ui.MUTED))
-        root.addView(Ui.space(this,15))
-        if(pages.isEmpty()){
-            val panel=Ui.card(this)
-            panel.addView(Ui.text(this,"No modules are assigned to this account. Contact your administrator.",14,Ui.MUTED))
-            root.addView(panel)
-        }
-        pages.forEach { page ->
-            val panel=Ui.card(this).apply {
-                background=Ui.ripple(this@MainActivity,Ui.SURFACE,16f,Ui.LINE)
-                isClickable=true;isFocusable=true;setOnClickListener{showPage(page)}
-                contentDescription=page.title
-            }
-            val row=Ui.row(this)
-            val number=ModuleGlyph(this,page.title).apply{
-                layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,46),Ui.dp(this@MainActivity,46)).apply{marginEnd=Ui.dp(this@MainActivity,12)}
-            }
-            val titles=Ui.vertical(this).apply{
-                layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
-                addView(Ui.text(this@MainActivity,page.title,16,Ui.INK,true))
-                if(page.subtitle.isNotBlank()){addView(Ui.space(this@MainActivity,4));addView(Ui.text(this@MainActivity,page.subtitle,12,Ui.MUTED))}
-            }
-            val arrow=Ui.text(this,"›",25,Ui.MUTED).apply{
-                gravity=Gravity.CENTER
-                layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,30),ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            row.addView(number);row.addView(titles);row.addView(arrow);panel.addView(row)
-            pageFeature(page)?.let{gatedCards.add(it to panel)}
-            root.addView(panel);root.addView(Ui.space(this,10))
-        }
-        root.addView(Ui.space(this,8))
-        root.addView(Ui.button(this,"Account and security",false){showProfile()})
-        if(planCard!=null){
+        root.addView(grid)
+        if(planCard!=null){root.addView(Ui.space(this,24));root.addView(planCard)}
+        if(scoped){
+            grid.addView(Ui.text(this,"Checking school access…",14,Ui.MUTED))
+            // Build the grid after entitlement filtering to avoid blank or orphan cards.
             val token=requestVersion
             Api.call("GET","/api/school/entitlements"){res->
-                if(token!=requestVersion||destination!="home"||isFinishing)return@call
+                if(token!=requestVersion||isFinishing||destination!=(if(all)"tools" else "home"))return@call
                 val data=res.data as? JSONObject
-                planCard.removeAllViews()
-                if(res.status !in 200..299||data==null){
-                    planCard.addView(Ui.text(this,"School plan information unavailable. Access is checked by the server.",13,Ui.MUTED))
-                    return@call
-                }
-                val plan=data.optString("plan","legacy")
-                planCard.addView(Ui.text(this,"SCHOOL PLAN",11,Ui.BRAND,true))
-                planCard.addView(Ui.space(this,5))
-                planCard.addView(Ui.text(this,if(plan=="legacy")"Existing school" else plan.replaceFirstChar{it.uppercase()},21,Ui.INK,true))
-                planCard.addView(Ui.text(this,"School-wide access · no individual payment",12,Ui.MUTED))
-                val limits=data.optJSONObject("limits")
-                val usage=data.optJSONObject("usage")
-                val labels=mapOf("students" to "Students","classes" to "Classes","staff" to "Staff","logical_storage_bytes" to "Logical record storage")
-                limits?.let { values ->
-                    for((key,label) in labels){
-                        if(values.isNull(key)||!values.has(key))continue
-                        val max=values.optLong(key)
-                        val used=if(usage!=null&&usage.has(key))usage.optLong(key) else null
-                        fun fmt(v:Long)=if(key=="logical_storage_bytes")String.format(java.util.Locale.US,"%.1f MiB",v/1048576.0) else v.toString()
-                        planCard.addView(Ui.space(this,5))
-                        planCard.addView(Ui.text(this,label+": "+(used?.let{fmt(it)+" / "}?:"")+fmt(max),13,Ui.MUTED))
+                if(res.status in 200..299&&data!=null){
+                    val features=data.optJSONObject("features")
+                    visible=items.filter{it.feature==null||features?.optBoolean(it.feature,true)!=false}
+                    planCard?.let{addPlanDetails(it,data)}
+                    val locked=items.filter{it !in visible}.mapNotNull{it.feature}.distinct()
+                    if(locked.isNotEmpty()&&planCard!=null){
+                        planCard.addView(Ui.space(this,16));planCard.addView(Ui.text(this,"Some features are not included in this plan.",12,Ui.MUTED))
                     }
+                }else{
+                    // The old app allowed modules when plan lookup failed; the API
+                    // still checks every request. Show the uncertainty explicitly.
+                    visible=items
+                    planCard?.removeAllViews();planCard?.addView(Ui.text(this,"School plan unavailable. Access will be checked by the server.",13,Ui.MUTED))
                 }
-                val features=data.optJSONObject("features")
-                val locked=gatedCards.filter { (feature,_)->features?.optBoolean(feature,true)==false }
-                locked.forEach { (_,card)->card.visibility=View.GONE;card.isEnabled=false }
-                if(locked.isNotEmpty()){
-                    val names=locked.map{it.first}.distinct().joinToString(", "){it.replaceFirstChar{c->c.uppercase()}}
-                    planCard.addView(Ui.space(this,8))
-                    planCard.addView(Ui.text(this,"Not included: "+names+". Contact your principal.",12,Ui.MUTED))
-                }
+                updateGrid()
             }
-        }
+        }else updateGrid()
     }
 
     private fun pageFeature(page:PageSpec):String? {
@@ -503,6 +572,7 @@ class MainActivity : Activity() {
     fun showPage(page:PageSpec) {
         if(user==null)return showLogin()
         if(forced())return showPassword(true)
+        if(destination in setOf("home","tools"))featureReturnDestination=destination
         requestVersion++;destination="feature"
         FeatureRenderer.show(this,page)
     }
@@ -510,6 +580,7 @@ class MainActivity : Activity() {
     fun showChatRooms(){
         if(user==null||!ChatRoom.allowed(role()))return showHome()
         if(forced())return showPassword(true)
+        if(destination in setOf("home","tools"))featureReturnDestination=destination
         requestVersion++;destination="chat_rooms"
         ChatRoom.showList(this)
     }
@@ -529,15 +600,27 @@ class MainActivity : Activity() {
         if(user==null)return showLogin()
         if(forced())return showPassword(true)
         requestVersion++;destination="profile"
-        val root=screen("Your account","Personal account and session controls.")
+        val root=screen("Your account","Manage your school identity.",false)
         val panel=Ui.card(this);root.addView(panel)
-        panel.addView(Ui.text(this,name(),24,Ui.INK,true));panel.addView(Ui.space(this,9))
-        panel.addView(Ui.text(this,roleLabel(role()),15,Ui.BRAND,true))
-        panel.addView(Ui.space(this,15));panel.addView(Ui.text(this,"Username",12,Ui.MUTED))
-        panel.addView(Ui.text(this,user?.optString("username").orEmpty(),16,Ui.INK,true))
-        root.addView(Ui.space(this,16));root.addView(Ui.button(this,"Change password",false){showPassword(false)})
-        root.addView(Ui.space(this,12));root.addView(Ui.button(this,"Sign out securely",false){logout()})
-        root.addView(Ui.space(this,16));root.addView(Ui.text(this,"Account access is restricted to the school and role assigned by the administrator.",12,Ui.MUTED))
+        panel.gravity=Gravity.CENTER_HORIZONTAL
+        panel.addView(Ui.text(this,name().trim().take(1).uppercase().ifBlank{"O"},42,Ui.BRAND,true).apply{
+            gravity=Gravity.CENTER
+            background=Ui.round(Ui.SOFT,100f,Ui.LINE,this@MainActivity)
+            layoutParams=LinearLayout.LayoutParams(Ui.dp(this@MainActivity,100),Ui.dp(this@MainActivity,100))
+        })
+        panel.addView(Ui.space(this,20))
+        panel.addView(heading(name(),27).apply{gravity=Gravity.CENTER})
+        panel.addView(Ui.space(this,7))
+        panel.addView(Ui.text(this,roleLabel(role()),14,Ui.BRAND,true).apply{gravity=Gravity.CENTER})
+        panel.addView(Ui.space(this,24));panel.addView(Ui.divider(this));panel.addView(Ui.space(this,16))
+        panel.addView(Ui.eyebrow(this,"Username"));panel.addView(Ui.space(this,5))
+        panel.addView(Ui.text(this,user?.optString("username").orEmpty(),17,Ui.INK,true))
+        root.addView(Ui.space(this,26));root.addView(Ui.section(this,"Account & security"));root.addView(Ui.space(this,12))
+        val settings=Ui.card(this);root.addView(settings)
+        settings.addView(Ui.actionRow(this,"Change password","Update your school credentials","Password"){showPassword(false)})
+        settings.addView(Ui.divider(this))
+        settings.addView(Ui.actionRow(this,"Sign out securely","Close the current school session","Sign out"){logout()})
+        root.addView(Ui.space(this,18));root.addView(Ui.text(this,"Account access is restricted to your assigned school and role.",13,Ui.MUTED))
     }
 
     private fun showPassword(required:Boolean) {
@@ -593,9 +676,10 @@ class MainActivity : Activity() {
             "register_test"->showPlans(true)
             "payment"->confirmLeavePayment()
             "student_login"->{Api.clearSession();showLogin()}
-            "chat_rooms"->showHome()
+            "chat_rooms"->if(featureReturnDestination=="tools")showTools() else showHome()
             "chat_room"->showChatRooms()
-            "feature","profile"->showHome()
+            "feature"->if(featureReturnDestination=="tools")showTools() else showHome()
+            "tools","profile"->showHome()
             "password"->if(forced())logout() else showProfile()
             "logging_out"->Unit
             "home","login"->super.onBackPressed()

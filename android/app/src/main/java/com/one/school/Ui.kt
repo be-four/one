@@ -19,16 +19,20 @@ import android.widget.TextView
 
 /** Native design system. Semantic colors are chosen from the current system theme. */
 object Ui {
-    var INK = Color.rgb(24, 39, 63); private set
-    var MUTED = Color.rgb(91, 107, 129); private set
-    var SURFACE = Color.WHITE; private set
-    var CANVAS = Color.rgb(246, 248, 252); private set
-    var BRAND = Color.rgb(40, 88, 217); private set
-    var LINE = Color.rgb(219, 227, 239); private set
-    var DANGER = Color.rgb(174, 44, 59); private set
-    var SOFT = Color.rgb(232, 239, 255); private set
-    var ACCENT_TEXT = Color.WHITE; private set
-    var SUCCESS = Color.rgb(0, 124, 93); private set
+    // ONE Night: neutral, low-glare surfaces and restrained, high-contrast green.
+    var INK = Color.parseColor("#F7F8F6"); private set
+    var MUTED = Color.parseColor("#A7AEAA"); private set
+    var SURFACE = Color.parseColor("#171A18"); private set
+    var CANVAS = Color.parseColor("#0C0E0D"); private set
+    var BRAND = Color.parseColor("#BDEDC1"); private set
+    var LINE = Color.parseColor("#2D3330"); private set
+    var DANGER = Color.parseColor("#FFADA9"); private set
+    var SOFT = Color.parseColor("#212B24"); private set
+    var ACCENT_TEXT = Color.parseColor("#122516"); private set
+    var SUCCESS = Color.parseColor("#7BDC9F"); private set
+    val BLUE = Color.parseColor("#9DC6FF")
+    val GOLD = Color.parseColor("#F3C48A")
+    val LILAC = Color.parseColor("#C4B4F5")
     private var regular:Typeface?=null
     private var strong:Typeface?=null
     private var display:Typeface?=null
@@ -37,17 +41,6 @@ object Ui {
     fun theme(context: Context) {
         if(regular==null) regular=type(context,"inter-400Regular","sans-serif")
         if(strong==null) strong=type(context,"inter-700Bold","sans-serif-medium")
-        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        INK = Color.parseColor(if(dark) "#ECF2FF" else "#18273F")
-        MUTED = Color.parseColor(if(dark) "#B4C2D9" else "#5B6B81")
-        SURFACE = Color.parseColor(if(dark) "#18263D" else "#FFFFFF")
-        CANVAS = Color.parseColor(if(dark) "#101B2D" else "#F6F8FC")
-        BRAND = Color.parseColor(if(dark) "#A0B8FF" else "#2858D9")
-        LINE = Color.parseColor(if(dark) "#34465E" else "#DBE3EF")
-        DANGER = Color.parseColor(if(dark) "#FFACB4" else "#AE2C3B")
-        SOFT = Color.parseColor(if(dark) "#293F6B" else "#E8EFFF")
-        ACCENT_TEXT = Color.parseColor(if(dark) "#102442" else "#FFFFFF")
-        SUCCESS = Color.parseColor(if(dark) "#84D9BD" else "#007C5D")
     }
     fun dp(context:Context,n:Float):Int = (n*context.resources.displayMetrics.density+.5f).toInt()
     fun dp(context:Context,n:Int):Int = dp(context,n.toFloat())
@@ -58,7 +51,7 @@ object Ui {
         }
     fun round(color:Int,radius:Int,stroke:Int?=null,context:Context):GradientDrawable = round(color,radius.toFloat(),stroke,context)
     fun ripple(context:Context,color:Int,radius:Float,stroke:Int?=null):RippleDrawable =
-        RippleDrawable(ColorStateList.valueOf(if(color==BRAND) 0x35FFFFFF else 0x182858D9), round(color,radius,stroke,context), null)
+        RippleDrawable(ColorStateList.valueOf(if(color==BRAND) 0x260C2010 else 0x20FFFFFF), round(color,radius,stroke,context), null)
     fun vertical(context:Context):LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -88,12 +81,12 @@ object Ui {
         Button(context).apply {
             text=label
             isAllCaps=false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP,14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP,15f)
             typeface=strong?:Typeface.DEFAULT_BOLD
             setTextColor(if(primary) ACCENT_TEXT else INK)
-            background=ripple(context,if(primary) BRAND else SURFACE,14f,if(primary) null else LINE)
+            background=ripple(context,if(primary) BRAND else SURFACE,26f,if(primary) null else LINE)
             stateListAnimator=null
-            minHeight=dp(context,50)
+            minHeight=dp(context,52)
             setPadding(dp(context,16),dp(context,11),dp(context,16),dp(context,11))
             setOnClickListener { onClick() }
             layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -107,31 +100,62 @@ object Ui {
                 else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setSingleLine(true)
             setPadding(dp(context,15),dp(context,12),dp(context,15),dp(context,12))
-            background=round(SURFACE,12f,LINE,context)
-            minHeight=dp(context,52)
+            background=round(CANVAS,16f,LINE,context)
+            minHeight=dp(context,56)
             layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
             setSelectAllOnFocus(false)
             contentDescription=hint
             if(secret) importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
     fun card(context:Context):LinearLayout = vertical(context).apply {
-        background=round(SURFACE,18f,LINE,context)
-        val pad=dp(context,16)
+        background=round(SURFACE,24f,LINE,context)
+        val pad=dp(context,20)
         setPadding(pad,pad,pad,pad)
     }
+    fun section(context:Context,title:String):TextView=text(context,title,21,INK,true).apply{
+        typeface=displayFont(context);letterSpacing=-.03f
+        if(android.os.Build.VERSION.SDK_INT>=28)isAccessibilityHeading=true
+    }
+    fun eyebrow(context:Context,title:String,color:Int=MUTED):TextView=text(context,title.uppercase(),11,color,true).apply{letterSpacing=.085f}
+    fun divider(context:Context):View=View(context).apply{
+        setBackgroundColor(LINE)
+        layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(context,1))
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    /** A single touch target with icon, title and optional secondary line. */
+    fun actionRow(context:Context,title:String,subtitle:String="",glyph:String=title,onClick:()->Unit):LinearLayout=
+        row(context).apply{
+            background=ripple(context,SURFACE,18f,null)
+            minimumHeight=dp(context,64)
+            setPadding(dp(context,2),dp(context,9),dp(context,2),dp(context,9))
+            isClickable=true;isFocusable=true
+            setOnClickListener{onClick()}
+            addView(ModuleGlyph(context,glyph).apply{
+                layoutParams=LinearLayout.LayoutParams(dp(context,44),dp(context,44)).apply{marginEnd=dp(context,12)}
+            })
+            addView(vertical(context).apply{
+                layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
+                addView(text(context,title,16,INK,true))
+                if(subtitle.isNotBlank()){addView(space(context,3));addView(text(context,subtitle,13,MUTED))}
+            })
+            addView(text(context,"›",23,MUTED).apply{
+                gravity=Gravity.CENTER
+                layoutParams=LinearLayout.LayoutParams(dp(context,26),ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+        }
 }
 
 /** Lightweight native vector glyph with no bitmap/third-party icon dependency. */
-class ModuleGlyph(context: Context, private val label: String) : View(context) {
+class ModuleGlyph(context: Context, private val label: String, private val accent: Int=Ui.BRAND, private val selected:Boolean=false) : View(context) {
     private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        color=Ui.BRAND
+        color=if(selected)Ui.ACCENT_TEXT else accent
         style=android.graphics.Paint.Style.STROKE
         strokeWidth=1.8f
         strokeCap=android.graphics.Paint.Cap.ROUND
         strokeJoin=android.graphics.Paint.Join.ROUND
     }
     init {
-        background=Ui.round(Ui.SOFT,12f,null,context)
+        background=Ui.round(if(selected)Ui.BRAND else Ui.SOFT,100f,null,context)
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     override fun onDraw(canvas: android.graphics.Canvas){
@@ -150,6 +174,12 @@ class ModuleGlyph(context: Context, private val label: String) : View(context) {
             canvas.drawPath(p,paint)
         }
         when {
+            label=="Home"->{path(3f,11f,12f,4f,21f,11f);path(5f,10f,5f,21f,10f,21f,10f,15f,14f,15f,14f,21f,19f,21f,19f,10f)}
+            label=="Tools"->{rect(3f,3f,10f,10f);rect(14f,3f,21f,10f);rect(3f,14f,10f,21f);rect(14f,14f,21f,21f)}
+            label.contains("chat",true)||label.contains("conversation",true)->{rect(3f,4f,21f,17f);path(7f,17f,5f,21f,12f,17f);line(7f,9f,17f,9f);line(7f,12f,14f,12f)}
+            label.contains("password",true)||label.contains("sign out",true)->{rect(4f,10f,20f,21f);circle(12f,15f,1f);path(8f,10f,8f,7f,10f,3f,14f,3f,16f,7f,16f,10f)}
+            label.contains("profile",true)||label.contains("account",true)||label.contains("guardian",true)->{circle(12f,7f,4f);path(4f,21f,4f,17f,7f,13f,17f,13f,20f,17f,20f,21f)}
+            label.contains("exam",true)||label.contains("test",true)->{rect(5f,3f,19f,21f);path(8f,9f,10f,11f,13f,7f);line(8f,15f,16f,15f)}
             label.contains("fee",true)->{rect(3f,5f,21f,19f);line(3f,10f,21f,10f);line(7f,15f,12f,15f)}
             label.contains("library",true)->{rect(3f,4f,9f,20f);rect(10f,4f,16f,20f);path(18f,4f,21f,4f,23f,19f,20f,20f,18f,4f)}
             label.contains("meet",true)->{rect(3f,5f,16f,19f);path(16f,10f,21f,7f,21f,17f,16f,14f)}

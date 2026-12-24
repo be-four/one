@@ -40,20 +40,22 @@ object FeatureRenderer {
         if (page.actions.isEmpty()) {
             v.addView(Ui.text(activity,"No available actions.",16,Ui.MUTED));return
         }
-        v.addView(Ui.text(activity,"WORKSPACE • "+page.actions.size+" actions",12,Ui.BRAND,true))
-        v.addView(Ui.space(activity,12))
-        page.actions.forEach { action ->
-            val card=Ui.card(activity)
-            val label=when(action.method.uppercase()){"GET"->"VIEW";"DELETE"->"REMOVE";"PATCH","PUT"->"UPDATE";else->"ACTION"}
-            card.addView(Ui.text(activity,label,11,Ui.BRAND,true))
-            card.addView(Ui.space(activity,7))
-            card.addView(Ui.text(activity,action.title,19,Ui.INK,true))
-            if(action.description.isNotBlank()) {
-                card.addView(Ui.space(activity,6));card.addView(Ui.text(activity,action.description,14,Ui.MUTED))
+        // One compact list of actual actions, grouped by intent; no repeated CTA.
+        val groups=page.actions.groupBy{action->
+            when(action.method.uppercase()){
+                "GET"->"View records"
+                "DELETE"->"Manage records"
+                else->"Manage records"
             }
-            card.addView(Ui.space(activity,12))
-            card.addView(Ui.button(activity,if(action.method=="GET") "Open  ›" else "Continue  ›",false) { openForm(activity,page,action) })
-            v.addView(card);v.addView(Ui.space(activity,12))
+        }
+        groups.forEach{(title,actions)->
+            v.addView(Ui.section(activity,title));v.addView(Ui.space(activity,12))
+            val card=Ui.card(activity)
+            actions.forEachIndexed{index,action->
+                if(index>0)card.addView(Ui.divider(activity))
+                card.addView(Ui.actionRow(activity,action.title,action.description,action.title){openForm(activity,page,action)})
+            }
+            v.addView(card);v.addView(Ui.space(activity,24))
         }
     }
 
@@ -284,15 +286,18 @@ object FeatureRenderer {
         else->emptyList()
     }
     private fun showResult(a:MainActivity,page:PageSpec,action:ActionSpec,data:Any?){
-        val root=a.screen(action.title,"Live result • "+page.title)
-        val banner=Ui.card(a);banner.addView(Ui.text(a,"✓  Request completed",16,Ui.SUCCESS,true));root.addView(banner)
-        root.addView(Ui.space(a,14))
+        val root=a.screen(action.title,page.title)
+        val banner=Ui.card(a).apply{
+            addView(Ui.eyebrow(a,"REQUEST COMPLETE",Ui.SUCCESS));addView(Ui.space(a,10))
+            addView(Ui.text(a,if(data is JSONArray) "${data.length()} records" else "Up to date",25,Ui.INK,true).apply{typeface=Ui.displayFont(a)})
+        };root.addView(banner)
+        root.addView(Ui.space(a,18))
         if(data==null)root.addView(Ui.text(a,"The request completed successfully.",15,Ui.MUTED))
         else if(data is JSONArray){
             if(data.length()==0)root.addView(Ui.text(a,"No records yet.",18,Ui.MUTED,true))
             else {
-                root.addView(Ui.text(a,"${data.length()} records",14,Ui.MUTED,true))
-                val list=Ui.vertical(a);root.addView(list);val search=Ui.input(a,"Search records");root.addView(search,root.indexOfChild(list))
+                val search=Ui.input(a,"Search records");root.addView(search);root.addView(Ui.space(a,12))
+                val list=Ui.vertical(a);root.addView(list)
                 fun draw(q:String){
                     list.removeAllViews()
                     val matches=(0 until data.length()).map{data.opt(it)}.filter{it.toString().contains(q,true)}
@@ -340,10 +345,13 @@ object FeatureRenderer {
         val card=Ui.card(a)
         when(data){
             is JSONObject->{
-                val heading=listOf("name","title","student_name","book_title","receipt_number","username").firstNotNullOfOrNull{data.optString(it).takeIf{it.isNotBlank()&&it!="null"}}
-                if(heading!=null){card.addView(Ui.text(a,heading,18,Ui.INK,true));card.addView(Ui.space(a,8))}
+                val headingKey=listOf("name","title","student_name","book_title","receipt_number","username").firstOrNull{data.optString(it).isNotBlank()&&data.optString(it)!="null"}
+                if(headingKey!=null){
+                    card.addView(Ui.text(a,data.optString(headingKey),21,Ui.INK,true).apply{typeface=Ui.displayFont(a);letterSpacing=-.025f})
+                    card.addView(Ui.space(a,13));card.addView(Ui.divider(a));card.addView(Ui.space(a,13))
+                }
                 val keys=data.keys().asSequence().toList()
-                keys.filter{it!="password_hash"&&it!="auth_epoch"&&it!="token"}.forEach{key->
+                keys.filter{it!=headingKey&&it!="password_hash"&&it!="auth_epoch"&&it!="token"}.forEach{key->
                     val value=data.opt(key);if(value==JSONObject.NULL||value==null)return@forEach
                     if(value is JSONArray||value is JSONObject){
                         card.addView(Ui.text(a,pretty(key),13,Ui.BRAND,true))
@@ -356,8 +364,8 @@ object FeatureRenderer {
                                 val uri=Uri.parse(value);if(uri.scheme=="https"&&!uri.host.isNullOrBlank()&&uri.userInfo==null)a.startActivity(Intent(Intent.ACTION_VIEW,uri))
                             }catch(_:Exception){a.toast("Cannot open meeting link.")}})
                         }else {
-                            card.addView(Ui.text(a,pretty(key),11,Ui.MUTED,true))
-                            val item=Ui.text(a,value.toString(),14,Ui.INK);item.setTextIsSelectable(key!="temporary_password");card.addView(item)
+                            card.addView(Ui.text(a,pretty(key),12,Ui.MUTED,true))
+                            val item=Ui.text(a,value.toString(),15,Ui.INK);item.setTextIsSelectable(key!="temporary_password");card.addView(item)
                             if(key=="temporary_password")card.addView(Ui.button(a,"Copy temporary password",false){
                                 val clip=ClipData.newPlainText("Temporary password",value.toString())
                                 if(android.os.Build.VERSION.SDK_INT>=33)clip.description.extras=android.os.PersistableBundle().apply{putBoolean("android.content.extra.IS_SENSITIVE",true)}

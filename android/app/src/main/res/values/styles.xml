@@ -1,12 +1,15 @@
 <resources>
-  <style name="Theme.One" parent="android:style/Theme.Material.Light.NoActionBar">
-    <item name="android:fontFamily">sans</item>
-    <item name="android:windowLightStatusBar">true</item>
-    <item name="android:windowLightNavigationBar">true</item>
-    <item name="android:statusBarColor">#F5F7F3</item>
-    <item name="android:navigationBarColor">#F5F7F3</item>
-    <item name="android:windowBackground">#F5F7F3</item>
-    <item name="android:colorAccent">#155A49</item>
-    <item name="android:windowActionModeOverlay">true</item>
-  </style>
+    <style name="Theme.One" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#0C0E0D</item>
+        <item name="android:navigationBarColor">#0C0E0D</item>
+        <item name="android:windowBackground">#0C0E0D</item>
+        <item name="android:colorBackground">#0C0E0D</item>
+        <item name="android:colorAccent">#BDEDC1</item>
+        <item name="android:textColorPrimary">#F7F8F6</item>
+        <item name="android:textColorSecondary">#A7AEAA</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
 </resources>

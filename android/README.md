@@ -1,10 +1,10 @@
-# ONE School Test for Android · 1.3.1
+# ONE School Test for Android · 1.4.0
 
 A side-by-side native Kotlin Android sandbox application with platform widgets and native drawing, not a WebView. The fixed HTTPS backend is the ONE school pilot on Vercel. All eligibility, school, class, role and record permissions are enforced by FastAPI.
 
 - Application ID com.one.school.test; installs alongside com.one.school. Android 8.0+; universal APK with no architecture-specific native binaries.
 - Independent native student login and dashboard, school/principal/staff portals, attendance, assessments, native timed exams, moderated class chats, official school notices, library, fees, receipt and CSV/PDF reporting.
-- Inter and Manrope fonts, system theme, accessible native controls, no HTML bundled or rendered.
+- Inter and Manrope fonts, charcoal dark design, accessible native controls, no HTML bundled or rendered.
 - Session cookies are in process memory, never stored in preferences. No admin password, service token or database credentials are embedded. Cleartext and Android backup are disabled; screenshots of private school data are blocked.
 - This is a personal synthetic-data pilot. No live school records until privacy, security, guardian verification and backup review.
 - School registration payment uses server-verified Razorpay hosted checkout in the external browser; all learners and staff are included in the institution plan. On Vercel Hobby live payments are disabled.

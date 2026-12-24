@@ -7,6 +7,7 @@ import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -38,7 +39,7 @@ object ChatRoom {
         val root = activity.screen("Class conversations", "A shared learning space for each class. No private messages.")
         listOwner = activity
         val generation = ++listGeneration
-        val panel = Ui.card(activity); root.addView(panel)
+        val panel = Ui.vertical(activity); root.addView(panel)
         panel.addView(Ui.text(activity, "Loading your classes…", 14, Ui.MUTED))
         Api.call("GET", "/api/chat/rooms") { res ->
             if (generation != listGeneration || listOwner !== activity || activity.isFinishing || !root.isAttachedToWindow) return@call
@@ -60,13 +61,24 @@ object ChatRoom {
                 val row=Ui.card(activity).apply {
                     background=Ui.ripple(activity,Ui.SURFACE,14f,Ui.LINE)
                     isClickable=true;isFocusable=true
-                    addView(Ui.text(activity,name,17,Ui.INK,true))
-                    addView(Ui.space(activity,5))
-                    addView(Ui.text(activity,if(locked)"Read only · open conversation" else "Class group · open conversation",12,Ui.MUTED))
+                    val item = Ui.row(activity)
+                    val icon=ModuleGlyph(activity,"Class chat").apply {
+                        layoutParams=LinearLayout.LayoutParams(Ui.dp(activity,48),Ui.dp(activity,48)).apply{marginEnd=Ui.dp(activity,14)}
+                    }
+                    item.addView(icon)
+                    val labels=Ui.vertical(activity).apply {
+                        layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
+                        addView(Ui.text(activity,name,17,Ui.INK,true))
+                        addView(Ui.space(activity,5))
+                        addView(Ui.text(activity,if(locked)"Read only" else "Class discussion",13,Ui.MUTED))
+                    }
+                    item.addView(labels)
+                    item.addView(Ui.text(activity,"›",24,Ui.MUTED).apply{layoutParams=LinearLayout.LayoutParams(Ui.dp(activity,22),ViewGroup.LayoutParams.WRAP_CONTENT)})
+                    addView(item)
                     contentDescription="$name, ${if(locked) "read only" else "class conversation"}"
                     setOnClickListener { activity.showChatRoom(id,name) }
                 }
-                panel.addView(row);panel.addView(Ui.space(activity,8))
+                panel.addView(row);panel.addView(Ui.space(activity,12))
             }
         }
     }
@@ -138,10 +150,12 @@ object ChatRoom {
             scroll.addView(messages)
             root.addView(scroll)
             root.addView(Ui.space(activity,12))
-            root.addView(input)
-            root.addView(Ui.space(activity,8))
-            send=Ui.button(activity,"Send message",true){sendMessage()}
-            root.addView(send)
+            val composer=Ui.card(activity)
+            composer.addView(input)
+            composer.addView(Ui.space(activity,10))
+            send=Ui.button(activity,"Send to class",true){sendMessage()}
+            composer.addView(send)
+            root.addView(composer)
             root.addView(Ui.space(activity,8))
             root.addView(Ui.text(activity,"Class members and authorized school staff can see your messages. Avoid sharing personal information or external links.",12,Ui.MUTED))
             updateControls()
@@ -222,8 +236,12 @@ object ChatRoom {
                 val isMine=item.optBoolean("is_mine")
                 val hidden=item.optBoolean("hidden")
                 val row=Ui.vertical(activity).apply{
-                    background=Ui.round(if(isMine)Ui.SOFT else Ui.CANVAS,12f,null,activity)
-                    val pad=Ui.dp(activity,10);setPadding(pad,pad,pad,pad)
+                    background=Ui.round(if(isMine)Ui.SOFT else Ui.CANVAS,18f,Ui.LINE,activity)
+                    val pad=Ui.dp(activity,14);setPadding(pad,pad,pad,pad)
+                    layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT).apply{
+                        if(isMine)marginStart=Ui.dp(activity,28) else marginEnd=Ui.dp(activity,28)
+                        gravity=if(isMine)Gravity.END else Gravity.START
+                    }
                 }
                 val author=if(isMine)"You" else item.optString("author_name","Class member")
                 row.addView(Ui.text(activity,author,13,Ui.BRAND,true))
@@ -235,7 +253,7 @@ object ChatRoom {
                     row.addView(Ui.space(activity,5))
                     row.addView(Ui.button(activity,"Hide message",false){ showHide(item.optString("id")) })
                 }
-                messages.addView(row);messages.addView(Ui.space(activity,8))
+                messages.addView(row);messages.addView(Ui.space(activity,10))
             }
         }
         private fun sendMessage() {
