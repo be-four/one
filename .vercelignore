@@ -19,3 +19,5 @@ docs/
 infra/
 node_modules/
 *.zip
+
+android/

@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core.auth import require, audit_op
@@ -325,7 +325,7 @@ def _money(paise):
 
 
 @router.get("/fees/receipts/{due_id}/{payment_id}", response_class=HTMLResponse)
-def receipt(due_id: str, payment_id: str, request: Request, user: dict = Depends(require(*FINANCE, *OWN))):
+def receipt(due_id: str, payment_id: str, request: Request, format: Literal["html","json"] = "html", user: dict = Depends(require(*FINANCE, *OWN))):
     store, scope = _store(request, user)
     doc = _require_due(store, scope, due_id, user)
     payment = next((p for p in doc.get("payments", []) if p.get("id") == payment_id), None)
@@ -333,6 +333,17 @@ def receipt(due_id: str, payment_id: str, request: Request, user: dict = Depends
         raise HTTPException(404, "Receipt not found")
     info = store.get(scope, "students", doc["student_id"]) or {}
     school = store.get(GLOBAL, "schools", scope) or {}
+    if format == "json":
+        return JSONResponse({
+            "school": school.get("name") or school.get("school_name") or "ONE · School",
+            "receipt_number": payment["receipt_number"], "student_name": info.get("name", ""),
+            "admission_no": info.get("admission_no", ""), "fee": doc["title"],
+            "amount_paise": payment["amount_paise"], "amount_inr": _money(payment["amount_paise"]),
+            "paid_on": payment["paid_on"], "method": payment["method"],
+            "reference": payment.get("reference", ""), "status": payment.get("status", "recorded"),
+            "void_reason": payment.get("void_reason") if payment.get("status") == "void" else None,
+            "notice": "Recorded offline payment. Not bank or payment-provider confirmation."
+        }, headers={"Cache-Control": "no-store"})
     def h(value):
         return escape(str(value if value is not None else ""), quote=True)
     rows = [("Receipt number", payment["receipt_number"]), ("Student", info.get("name", "")),

@@ -286,7 +286,7 @@ def test_runtime_database_init_lazy_and_fail_closed(monkeypatch):
             monkeypatch.setattr(main, "bootstrap_admin", lambda candidate: None)
             app.state.store_retry_after = 0
             assert c.get("/health/ready").status_code == 200
-            assert app.state.store is supplied
+            assert app.state.store.base is supplied
             assert app.state.store_initialized
             assert c.get("/api/auth/me").status_code == 401
         finally:
@@ -315,6 +315,6 @@ def test_concurrent_init_single_bootstrap(monkeypatch):
         with ThreadPoolExecutor(max_workers=5) as pool:
             assert list(pool.map(ready, range(5))) == [200] * 5
         assert calls == ["connect", "bootstrap"]
-        assert app.state.store is initialized
+        assert app.state.store.base is initialized
     finally:
         initialized.close()

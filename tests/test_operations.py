@@ -70,6 +70,8 @@ def test_fees_amounts_void_and_roles(setup):
     receipt=f"/api/fees/receipts/{did}/{p['payment']['id']}"
     assert c.get(receipt).status_code == 200
     assert "23.45" in c.get(receipt).text
+    native=c.get(receipt+"?format=json")
+    assert native.status_code==200 and native.json()["amount_paise"]==2345
     void=f"{path}/{p['payment']['id']}/void"
     assert c.post(void,json={"reason":"wrong amount"}).status_code==403
     users["active"] = account("principal")
@@ -79,6 +81,7 @@ def test_fees_amounts_void_and_roles(setup):
     assert v["payment"]["status"] == "void"
     assert len(db.get("school-a","fee_dues",did)["payments"]) == 1
     assert "VOID" in c.get(receipt).text
+    assert c.get(receipt+"?format=json").json()["status"]=="void"
     assert c.get("/api/fees/report").json()["totals"]["void_count"] == 1
     assert c.get("/api/fees/report").json()["totals"]["assigned_paise"] == 24690
     assert len(db.list("school-a","audit")) == 5

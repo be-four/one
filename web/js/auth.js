@@ -32,14 +32,14 @@ if(page){
  }
  login?.addEventListener('submit',event=>{event.preventDefault();submit(login,async body=>{
   const user=await api('/api/auth/login',{method:'POST',body});
-  login.reset();location.replace('/portal.html?role='+encodeURIComponent(user.role)+'#'+(user.must_change_password?'password':'dashboard'));
+  login.reset();
+  if(page==='student-login' && user.role!=='student'){
+   await api('/api/auth/logout',{method:'POST'});
+   throw new Error('This sign-in is for student accounts only. Use the school sign-in instead.');
+  }
+  location.replace((user.role==='student'?'/student.html':'/portal.html?role='+encodeURIComponent(user.role))+'#'+(user.must_change_password?'password':'dashboard'));
  });});
- registration?.addEventListener('submit',event=>{event.preventDefault();submit(registration,async body=>{
-  if(!body.udise_code)delete body.udise_code;if(!body.phone)delete body.phone;
-  const result=await api('/api/registrations',{method:'POST',body});
-  const success=document.getElementById('registration-success');
-  success.className='auth-success';success.hidden=false;
-  success.innerHTML='<h2>Registration received</h2><p>Your application is pending administrator review. Your principal will receive access from the administrator after verification.</p><div class="credential-box"><span class="small">Application reference</span><code>'+esc(result.id)+'</code></div><a href="/login.html" class="btn">Return to sign in</a>';
-  registration.reset();registration.hidden=true;
- });});
+ if(page==='register'||page==='payment'){
+  import('./billing.js').then(module=>page==='register'?module.initRegistration():module.initPayment()).catch(reportError);
+ }
 }

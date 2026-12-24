@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request, Response
 
 from .store import GLOBAL, Conflict, NotFound, Store, is_vercel
+from .plans import enforce_school_feature
 
 SESSION_COOKIE = "one_session"
 ROLES = frozenset({"platform_admin", "principal", "class_teacher", "subject_teacher",
@@ -245,6 +246,8 @@ def issue_session(request: Request, response: Response, user: dict) -> None:
     raw = secrets.token_urlsafe(32)
     seconds = _session_seconds()
     school = store.get(GLOBAL, "schools", user["school_id"]) if user.get("school_id") else None
+    if school:
+        request.state.one_school = school
     store.create(GLOBAL, "sessions", {
         "scope": user_scope(user), "user_id": user["id"],
         "school_epoch": school.get("session_epoch") if school else None,
@@ -298,6 +301,7 @@ def _session_user(request: Request) -> dict:
         school = store.get(GLOBAL, "schools", user["school_id"])
         if not school or school.get("session_epoch") != session.get("school_epoch"):
             raise denied
+        request.state.one_school = school
     return user
 
 
@@ -306,6 +310,7 @@ def current_user(request: Request) -> dict:
     user = _session_user(request)
     if user.get("must_change_password"):
         raise HTTPException(403, "Change your temporary password before continuing")
+    enforce_school_feature(request, user)
     return public_user(user)
 
 

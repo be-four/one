@@ -1,6 +1,8 @@
 """Registration, identity lifecycle and platform / principal controls."""
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import secrets
 import uuid
@@ -16,7 +18,9 @@ from ..core.auth import (
     temporary_password, user_ops, user_scope, valid_login_user,
     validate_password, verify_password,
 )
-from ..core.store import GLOBAL, Conflict, NotFound, Store
+from ..core.store import GLOBAL, Conflict, NotFound, Store, StoreUnavailable, is_vercel
+from ..core.plans import (PlanName, plan_prices, school_plan, public_entitlements,
+                          USAGE_COLLECTION, USAGE_ID, QuotaStore)
 
 router = APIRouter(tags=["Identity & school administration"])
 
@@ -49,6 +53,7 @@ class PasswordChange(BaseModel):
 
 
 class Registration(StrictModel):
+    plan: PlanName | None = None
     name: str = Field(min_length=3, max_length=160)
     address: str = Field(min_length=5, max_length=500)
     board: str = Field(min_length=2, max_length=80)
@@ -229,7 +234,67 @@ def _links(store: Store, scope: str, raw: dict) -> dict:
 
 
 def _public_school(school: dict) -> dict:
-    return {k: v for k, v in school.items() if k != "session_epoch"}
+    return {**{k: v for k, v in school.items() if k != "session_epoch"},
+            "plan": school_plan(school)}
+
+
+def _public_identity(request: Request, user: dict) -> dict:
+    result = public_user(user)
+    if user.get("school_id"):
+        school = getattr(request.state, "one_school", None)
+        if not school:
+            school = _store(request).get(GLOBAL, "schools", user["school_id"])
+        if school:
+            plan = public_entitlements(school)
+            result.update({"school_plan": plan["plan"], "entitlements": plan})
+    return result
+
+
+def _public_registration(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k not in {"payment_token_hash", "payment_token"}}
+
+
+def _legacy_registration_allowed() -> bool:
+    # Only local, non-commercial development may use the old synthetic pilot
+    # flow. Hosted applications and payment-enabled deployments require a plan.
+    return (not is_vercel() and os.getenv("ONE_COMMERCIAL_DEPLOYMENT") != "1"
+            and os.getenv("ONE_PAYMENT_MODE", "off").strip().lower() == "off")
+
+
+def _school_identity_keys(row: dict) -> list[str]:
+    # Always reserve normalized name/address; when provided, reserve the
+    # additional UDISE+ identity. This catches an application that omits a
+    # code already supplied in another pending/approved application.
+    normalized = lambda value: " ".join(str(value or "").casefold().split())
+    values = ["name-address:" + normalized(row.get("name")) + ":" + normalized(row.get("address"))]
+    if row.get("udise_code"):
+        values.insert(0, "udise:" + str(row["udise_code"]))
+    return ["approved-school:" + hashlib.sha256(value.encode()).hexdigest() for value in values]
+
+
+def _duplicate_school(store: Store, row: dict) -> bool:
+    keys = set(_school_identity_keys(row))
+    return bool(any(store.get(GLOBAL, "locks", key) for key in keys) or any(
+        keys.intersection(_school_identity_keys(existing)) for existing in store.list(GLOBAL, "schools")
+    ))
+
+
+def _require_verified_payment(row: dict) -> str:
+    plan = row.get("plan")
+    if plan not in plan_prices:
+        if plan is None and _legacy_registration_allowed():
+            return "legacy"
+        raise HTTPException(409, "A paid, verified school plan is required before approval")
+    mode = os.getenv("ONE_PAYMENT_MODE", "off").strip().lower()
+    if mode not in {"test", "live"} or (mode == "live" and os.getenv("ONE_COMMERCIAL_DEPLOYMENT") != "1"):
+        raise HTTPException(409, "School payment approval is not enabled in this deployment")
+    if (row.get("payment_status") != "paid" or row.get("payment_mode") != mode
+            or row.get("payment_amount_paise") != plan_prices[plan]
+            or not row.get("payment_verified_at")
+            or not str(row.get("razorpay_payment_id","")).startswith("pay_")
+            or not str(row.get("razorpay_order_id","")).startswith("order_")):
+        raise HTTPException(409, "This school must complete a verified captured plan payment before approval")
+    return plan
 
 
 def _suggest_username(name: str, role: str) -> str:
@@ -264,14 +329,14 @@ def login(body: Login, request: Request, response: Response):
     if not password_ok or not valid_login_user(store, user):
         raise HTTPException(401, "Invalid username or password")
     issue_session(request, response, user)
-    return public_user(user)
+    return _public_identity(request, user)
 
 
 @router.get("/api/auth/me")
 def auth_me(request: Request, response: Response):
     # The temporary-password screen needs identity even before rotation.
     response.headers["Cache-Control"] = "no-store"
-    return public_user(_session_user(request))
+    return _public_identity(request, _session_user(request))
 
 
 @router.post("/api/auth/logout")
@@ -302,7 +367,7 @@ def change_password(body: PasswordChange, request: Request, response: Response):
         audit_op(user, "password.changed", "user", user["id"]),
     ])[0]
     issue_session(request, response, result)
-    return public_user(result)
+    return _public_identity(request, result)
 
 
 @router.post("/api/registrations", status_code=201)
@@ -311,15 +376,42 @@ def register_school(body: Registration, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     store = _store(request)
     limited(store, "registration-ip", source_ip(request), 8, 3600)
-    # Single-school edition: avoid collecting needless contact data once occupied.
-    if store.get(GLOBAL, "locks", "approved-school"):
-        raise HTTPException(409, "This installation already serves an approved school")
-    row = store.create(GLOBAL, "registrations", {
-        **body.model_dump(), "status": "pending",
-    })
-    # Applicant receives only a reference/status, not access to internal records.
-    return {"id": row["id"], "name": row["name"], "status": row["status"],
-            "created_at": row["created_at"]}
+    plan = body.plan
+    if plan is None:
+        if not _legacy_registration_allowed():
+            raise HTTPException(422, "Select a school plan before registering")
+        if store.get(GLOBAL, "locks", "approved-school"):
+            raise HTTPException(409, "The local pilot already serves an approved school")
+    elif _duplicate_school(store, body.model_dump()):
+        raise HTTPException(409, "An approved school with this identity already exists")
+    data = body.model_dump(exclude={"plan"})
+    token = None
+    if plan is not None:
+        token = secrets.token_urlsafe(32)
+        data.update({"plan": plan, "payment_status": "pending",
+                     "payment_amount_paise": plan_prices[plan],
+                     "payment_token_hash": hashlib.sha256(token.encode()).hexdigest()})
+    if plan is not None:
+        ident = str(uuid.uuid4())
+        operations = [{"op": "create", "scope": GLOBAL, "collection": "registrations",
+                       "id": ident, "doc": {**data, "status": "pending"}}]
+        operations.extend(
+            {"op": "create", "scope": GLOBAL, "collection": "registration_identities",
+             "id": key, "doc": {"registration_id": ident}}
+            for key in _school_identity_keys(data)
+        )
+        try:
+            row = store.transact(operations)[0]
+        except Conflict:
+            raise HTTPException(409, "A school application with this identity already exists. Contact ONE support to continue.") from None
+    else:
+        row = store.create(GLOBAL, "registrations", {**data, "status": "pending"})
+    output = {"id": row["id"], "name": row["name"], "status": row["status"],
+              "created_at": row["created_at"]}
+    if token:
+        output.update({"plan": plan, "payment_status": "pending",
+                       "payment_amount_paise": plan_prices[plan], "payment_token": token})
+    return output
 
 
 @router.get("/api/admin/registrations")
@@ -330,7 +422,7 @@ def registrations(request: Request, status: str | None = Query(default=None, max
         if status not in {"pending", "approved", "rejected"}:
             raise HTTPException(422, "Invalid registration status")
         rows = [r for r in rows if r.get("status") == status]
-    return sorted(rows, key=lambda r: r.get("created_at", ""), reverse=True)
+    return sorted((_public_registration(row) for row in rows), key=lambda r: r.get("created_at", ""), reverse=True)
 
 
 @router.post("/api/admin/registrations/{id}/approve")
@@ -342,8 +434,13 @@ def approve_school(id: str, request: Request, response: Response, body: Approve 
         raise HTTPException(404, "Registration not found")
     if registration.get("status") != "pending":
         raise HTTPException(409, "Only a pending school can be approved")
-    if store.get(GLOBAL, "locks", "approved-school"):
-        raise HTTPException(409, "An approved school already exists")
+    plan = _require_verified_payment(registration)
+    lock_ids = ["approved-school"] if plan == "legacy" else _school_identity_keys(registration)
+    lock_id = lock_ids[0]
+    if store.get(GLOBAL, "locks", lock_id) or (plan != "legacy" and _duplicate_school(store, registration)):
+        raise HTTPException(409, "An approved school with this identity already exists")
+    if plan != "legacy" and not isinstance(store, QuotaStore):
+        raise StoreUnavailable("school plan accounting unavailable")
     school_id = str(uuid.uuid4())
     username = normalize_username(body.principal_username) if body and body.principal_username else _suggest_username(
         registration["principal_name"], "principal"
@@ -358,22 +455,27 @@ def approve_school(id: str, request: Request, response: Response, body: Approve 
         **{k: registration.get(k) for k in (
             "name", "address", "board", "udise_code", "principal_name", "email", "phone"
         )},
-        "registration_id": id, "principal_id": principal_id,
+        "registration_id": id, "principal_id": principal_id, "plan": plan,
         "active": True, "status": "approved", "academic_year": None,
         "session_epoch": secrets.token_hex(16),
     }
     operations = [
-        # No two approvals can allocate the single-school edition.
+        # Paid schools have independent tenant UUIDs; the deterministic lock
+        # blocks concurrent duplicate approvals. Local legacy retains one slot.
         {"op": "create", "scope": GLOBAL, "collection": "locks",
-         "id": "approved-school", "doc": {"school_id": school_id}},
+         "id": lock_id, "doc": {"school_id": school_id}},
         {"op": "create", "scope": GLOBAL, "collection": "schools",
          "id": school_id, "doc": school_doc},
         *identity_ops,
         {"op": "update", "scope": GLOBAL, "collection": "registrations", "id": id,
          "changes": {"status": "approved", "school_id": school_id, "approved_by": admin["id"]},
          "expected_version": registration["version"]},
-        audit_op(admin, "school.approved", "school", school_id, {"registration_id": id}),
+        audit_op(admin, "school.approved", "school", school_id, {"registration_id": id, "plan": plan}),
     ]
+    operations.extend(
+        {"op": "create", "scope": GLOBAL, "collection": "locks",
+         "id": key, "doc": {"school_id": school_id}} for key in lock_ids[1:]
+    )
     try:
         results = store.transact(operations)
     except Conflict as exc:
@@ -392,13 +494,25 @@ def reject_school(id: str, request: Request, body: Reject | None = None,
         raise HTTPException(404, "Registration not found")
     if row.get("status") != "pending":
         raise HTTPException(409, "Only a pending registration can be rejected")
-    result = store.transact([
+    if row.get("payment_status") == "paid" or row.get("billing_reference") or row.get("razorpay_payment_link_id"):
+        raise HTTPException(409, "Payment or checkout is already associated with this application. Contact payment support before rejecting; no automatic cancellation or refund is performed.")
+    operations = [
         {"op": "update", "scope": GLOBAL, "collection": "registrations", "id": id,
          "changes": {"status": "rejected", "rejection_reason": body.reason if body else None,
                      "rejected_by": admin["id"]}, "expected_version": row["version"]},
         audit_op(admin, "school.rejected", "registration", id),
-    ])[0]
-    return result
+    ]
+    # Unpaid rejected requests without any provider checkout may be retried.
+    # Never release another application's identity lock.
+    if row.get("plan"):
+        for key in _school_identity_keys(row):
+            lock = store.get(GLOBAL, "registration_identities", key)
+            if lock and lock.get("registration_id") == id:
+                operations.append({"op": "delete", "scope": GLOBAL,
+                                   "collection": "registration_identities", "id": key,
+                                   "expected_version": lock["version"]})
+    result = store.transact(operations)[0]
+    return _public_registration(result)
 
 
 @router.get("/api/admin/schools")
@@ -434,9 +548,26 @@ def get_school(request: Request, user: dict = Depends(current_user)):
         raise HTTPException(404, "School not found")
     if user["role"] == "principal":
         return _public_school(school)
-    return {k: school.get(k) for k in (
+    return {**{k: school.get(k) for k in (
         "id", "name", "address", "board", "udise_code", "principal_name", "academic_year", "active"
-    )}
+    )}, "plan": school_plan(school)}
+
+
+@router.get("/api/school/entitlements")
+def entitlements(request: Request, user: dict = Depends(current_user)):
+    scope = user.get("school_id")
+    if not scope:
+        raise HTTPException(403, "No school is associated with this account")
+    store = _store(request)
+    school = store.get(GLOBAL, "schools", scope)
+    if not school:
+        raise HTTPException(404, "School not found")
+    usage = None
+    if school_plan(school) != "legacy":
+        usage = store.get(scope, USAGE_COLLECTION, USAGE_ID)
+        if not usage:
+            raise StoreUnavailable("school quota accounting unavailable")
+    return public_entitlements(school, usage if user.get("role") == "principal" else None)
 
 
 @router.patch("/api/school")
@@ -473,6 +604,12 @@ def add_staff(body: StaffCreate, request: Request, response: Response,
               user: dict = Depends(require("principal"))):
     store = _store(request)
     scope = user["school_id"]
+    school = store.get(GLOBAL, "schools", scope)
+    if not school:
+        raise HTTPException(404, "School not found")
+    feature = {"librarian": "library", "fees_officer": "fees"}.get(body.role)
+    if feature and not public_entitlements(school)["features"][feature]:
+        raise HTTPException(403, f"This department is not included in your school's plan.")
     data = body.model_dump()
     links = _links(store, scope, data)
     username = normalize_username(body.username) if body.username else _suggest_username(body.name, body.role)

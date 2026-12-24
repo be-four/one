@@ -15,7 +15,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .core.store import init_store, Conflict, NotFound, StoreUnavailable, is_vercel
 from .core.auth import bootstrap_admin, check_action
-from .routers import identity, academics, exams, operations, communications
+from .core.plans import quota_store
+from .routers import identity, academics, exams, operations, communications, chat, billing
 
 LOG = logging.getLogger("one")
 WEB = Path(__file__).resolve().parents[2] / "web"
@@ -27,8 +28,8 @@ def create_app(store=None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="ONE School Operations", version="1.1.0",
-        description="Role-scoped school operations for one approved institution.",
+        title="ONE School Operations", version="1.3.0",
+        description="Role-scoped school operations for approved institutions.",
         docs_url="/docs" if os.getenv("ONE_DEV_DOCS") == "1" else None,
         redoc_url=None, openapi_url="/openapi.json" if os.getenv("ONE_DEV_DOCS") == "1" else None,
         lifespan=lifespan,
@@ -54,6 +55,7 @@ def create_app(store=None) -> FastAPI:
             try:
                 if candidate is None:
                     candidate = init_store()
+                candidate = quota_store(candidate)
                 bootstrap_admin(candidate)
                 app.state.store = candidate
                 app.state.store_initialized = True
@@ -110,10 +112,13 @@ def create_app(store=None) -> FastAPI:
         def fail(message, status):
             return secure_headers(JSONResponse({"detail": message}, status), request)
         if path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            try:
-                check_action(request)
-            except HTTPException as exc:
-                return fail(exc.detail, exc.status_code)
+            # Only the exact payment-provider webhook authenticates the raw
+            # body with its separate HMAC secret instead of browser CSRF.
+            if path != "/api/billing/webhook":
+                try:
+                    check_action(request)
+                except HTTPException as exc:
+                    return fail(exc.detail, exc.status_code)
             claimed = request.headers.get("content-length")
             if claimed:
                 try:
@@ -136,25 +141,33 @@ def create_app(store=None) -> FastAPI:
 
     @app.get("/health/live", include_in_schema=False)
     def health():
-        return {"status": "ok", "service": "ONE", "version": "1.1.0"}
+        return {"status": "ok", "service": "ONE", "version": "1.3.0"}
 
     @app.get("/health/ready", include_in_schema=False)
     def ready(request: Request):
         request.app.state.store.get("platform", "health", "probe")
         return {"status": "ready"}
 
-    for module in (identity, academics, exams, operations, communications):
+    for module in (identity, academics, exams, operations, communications, chat, billing):
         app.include_router(module.router)
 
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(WEB / "index.html")
 
+    @app.get("/student", include_in_schema=False)
+    def student_portal():
+        return RedirectResponse("/student.html")
+
+    @app.get("/student/login", include_in_schema=False)
+    def student_login():
+        return RedirectResponse("/student-login.html")
+
     @app.get("/portal/{role}", include_in_schema=False)
     def role_page(role: str):
         if role not in ("platform_admin","principal","class_teacher","subject_teacher","librarian","fees_officer","student","parent"):
             raise HTTPException(404, "Unknown portal")
-        return RedirectResponse("/portal.html?role=" + role + "#dashboard")
+        return RedirectResponse("/student.html" if role == "student" else "/portal.html?role=" + role + "#dashboard")
 
     @app.get("/api/{missing:path}", include_in_schema=False)
     def unknown_api(missing: str):
