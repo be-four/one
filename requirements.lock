@@ -1,0 +1,24 @@
+# Resolved runtime dependency versions tested in Python 3.12.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+boto3==1.45.8
+botocore==1.45.8
+click==8.5.1
+fastapi==0.168.4
+h11==0.16.0
+idna==3.22
+jmespath==1.1.0
+mangum==0.22.0
+opentelemetry-api==1.46.2
+pydantic==2.14.4
+pydantic-core==2.50.5
+python-dateutil==4.0.0
+s3transfer==0.19.5
+starlette==1.11.2
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+uvicorn==0.58.0
