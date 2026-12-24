@@ -9,3 +9,8 @@ December 24, 2026.
 - Merchant credentials have not been configured or used by this test. Vercel Hobby remains a non-commercial pilot and live billing is off.
 
 Not verified: installation and actual UI rendering on an Android phone/emulator, actual live Razorpay capture/settlement, dedicated real PostgreSQL quota concurrency tests, production load/security/privacy certification or school acceptance. Use synthetic records until school data handling and commercial hosting have been reviewed.
+
+## ONE 1.3.1 test checkout
+- Razorpay test API authenticated via a read-only provider request (HTTP 200). Vercel production deployment reports billing mode test, available true, with INR 500/1000/2000 paise plan amounts. Live charging remains disabled.
+- Nine focused backend tests passed including payment environment pinning, signed webhook fixtures, test-school isolation and quota validation. No actual test or live payment was completed. Provider webhook configuration remains an owner-side step; polling verifies capture with the provider API.
+- New side-by-side native Android sandbox, package com.one.school.test, version 1.3.1, signed APK verified; no embedded Razorpay credentials or WebView assets. Original com.one.school APK and official app URL retained.
