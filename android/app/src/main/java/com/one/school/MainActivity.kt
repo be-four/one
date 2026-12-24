@@ -264,23 +264,27 @@ class MainActivity : Activity() {
             root.addView(Ui.space(this,10))
             root.addView(Ui.button(this,"Register a new school",false){Api.clearSession();showPlans()})
             root.addView(Ui.space(this,10))
+            root.addView(Ui.button(this,"Try test school registration",false){Api.clearSession();showPlans(true)})
+            root.addView(Ui.space(this,10))
             root.addView(Ui.button(this,"Resume school application",false){Api.clearSession();showRecovery()})
+            root.addView(Ui.space(this,10))
+            root.addView(Ui.button(this,"Resume test school application",false){Api.clearSession();showRecovery(true)})
         }
         root.addView(Ui.space(this,18))
         root.addView(Ui.text(this,"School accounts are issued only after authorized approval. Never share credentials.",12,Ui.MUTED).apply{gravity=Gravity.CENTER})
     }
 
-    fun showPlans(){
+    fun showPlans(testOnly:Boolean=false){
         requestVersion++;destination="plans"
-        BillingFlow.plans(this){plan->showRegistration(plan)}
+        BillingFlow.plans(this,testOnly){plan->showRegistration(plan)}
     }
-    private fun showRecovery(){
+    private fun showRecovery(testOnly:Boolean=false){
         requestVersion++;destination="recovery"
-        BillingFlow.recovery(this){id,token->showPayment(id,token,null)}
+        BillingFlow.recovery(this,testOnly){id,token->showPayment(id,token,null,testOnly)}
     }
-    private fun showPayment(id:String,token:String,plan:BillingPlan?){
+    private fun showPayment(id:String,token:String,plan:BillingPlan?,testOnly:Boolean=plan?.testOnly==true){
         requestVersion++;destination="payment"
-        BillingFlow.payment(this,id,token,plan)
+        BillingFlow.payment(this,id,token,plan,testOnly)
     }
     fun confirmLeavePayment(){
         android.app.AlertDialog.Builder(this)
@@ -292,11 +296,13 @@ class MainActivity : Activity() {
     }
 
     private fun showRegistration(plan:BillingPlan) {
-        requestVersion++;destination="register"
-        val root=screen("Register your school","Institution details for the selected school plan.")
+        requestVersion++;destination=if(plan.testOnly)"register_test" else "register"
+        val root=screen(if(plan.testOnly)"Test school registration" else "Register your school",
+            if(plan.testOnly)"Use synthetic school details only. Test checkout will not charge real money."
+            else "Institution details for the selected school plan.")
         root.addView(BillingFlow.summary(this,plan))
         root.addView(Ui.space(this,12))
-        root.addView(Ui.button(this,"Change school plan",false){showPlans()})
+        root.addView(Ui.button(this,"Change school plan",false){showPlans(plan.testOnly)})
         root.addView(Ui.space(this,12))
         val form=Ui.card(this);root.addView(form)
         val school=putLabel(form,"School name","Official school name")
@@ -321,9 +327,11 @@ class MainActivity : Activity() {
             val body=JSONObject().put("name",school.text.toString().trim()).put("board",board.text.toString().trim())
                 .put("address",address.text.toString().trim()).put("principal_name",principal.text.toString().trim())
                 .put("email",email.text.toString().trim()).put("plan",plan.id)
+            if(plan.testOnly)body.put("expected_mode","test")
             if(udise.text.isNotEmpty())body.put("udise_code",udise.text.toString())
             if(phone.text.isNotEmpty())body.put("phone",phone.text.toString().trim())
             submit.isEnabled=false;submit.text="Submitting…";setError(error,null)
+            fun submitRegistration(){
             Api.call("POST","/api/registrations",body){res->
                 if(generation!=requestVersion||isFinishing)return@call
                 submit.isEnabled=true;submit.text="Register & continue to payment"
@@ -342,6 +350,21 @@ class MainActivity : Activity() {
                     }
                 }else setError(error,res.error.orEmpty().ifBlank{"Unable to submit. Please try again."})
             }
+            }
+            if(plan.testOnly){
+                submit.text="Verifying test mode…"
+                Api.call("GET","/api/billing/plans"){check->
+                    if(generation!=requestVersion||isFinishing)return@call
+                    val state=check.data as? JSONObject
+                    if(check.status in 200..299 && state?.optString("mode")=="test" && state?.optBoolean("available",false)==true){
+                        submit.text="Submitting test application…"
+                        submitRegistration()
+                    }else{
+                        submit.isEnabled=true;submit.text="Register & continue to payment"
+                        setError(error,"Test mode is not available on the server. No registration was submitted.")
+                    }
+                }
+            }else submitRegistration()
         }
         form.addView(submit)
     }
@@ -567,6 +590,7 @@ class MainActivity : Activity() {
         when(destination){
             "plans","recovery","registered"->showLogin()
             "register"->showPlans()
+            "register_test"->showPlans(true)
             "payment"->confirmLeavePayment()
             "student_login"->{Api.clearSession();showLogin()}
             "chat_rooms"->showHome()

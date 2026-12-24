@@ -142,3 +142,18 @@ def test_live_gate_and_bad_payment_url(fixture,monkeypatch):
     assert provider["creates"]==0
     for url in ["http://rzp.io/x","https://rzp.io.attacker.invalid/x","https://rzp.io@evil.invalid/x","https://rzp.io:999/x"]:
         with pytest.raises(billing.VerificationError): billing._url(url)
+
+
+def test_explicit_test_checkout_fails_closed_if_mode_changes(fixture, monkeypatch):
+    c, db, provider = fixture
+    test_request = {**PAYLOAD, "expected_mode": "test"}
+    first = c.post("/api/billing/checkout", headers=H, json=test_request)
+    assert first.status_code == 200
+    assert first.json()["mode"] == "test"
+    before = provider["gets"]
+    monkeypatch.setenv("ONE_PAYMENT_MODE", "live")
+    monkeypatch.setenv("ONE_COMMERCIAL_DEPLOYMENT", "1")
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_live_SYNTHETIC001")
+    assert c.post("/api/billing/checkout", headers=H, json=test_request).status_code == 409
+    assert c.post("/api/billing/status", headers=H, json=test_request).status_code == 409
+    assert provider["gets"] == before

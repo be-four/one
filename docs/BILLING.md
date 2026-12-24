@@ -63,3 +63,9 @@ Official references:
 - https://razorpay.com/docs/api/payments/fetch-with-id/
 - https://razorpay.com/docs/webhooks/validate-test/
 - https://vercel.com/legal/terms
+
+## Test mode isolation
+
+The server can run in Razorpay Test mode using test credentials without charging real money. The explicit native test registration flow asserts the expected payment mode before creating an application, opening checkout or polling status. Test-approved schools are marked as test institutions and cannot sign in when the server is off or in live mode. Use fictional institution details only; test records and duplicate-identity reservations are not automatically converted or deleted.
+
+The independent webhook HMAC secret belongs in both Vercel and the Razorpay **Test** webhook configuration. Test checkout also verifies capture by fetching the provider status on demand, so it does not trust a browser success message. No merchant credentials belong in the APK or Git repository.

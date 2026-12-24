@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request, Response
 
 from .store import GLOBAL, Conflict, NotFound, Store, is_vercel
-from .plans import enforce_school_feature
+from .plans import enforce_school_feature, school_payment_access_allowed
 
 SESSION_COOKIE = "one_session"
 ROLES = frozenset({"platform_admin", "principal", "class_teacher", "subject_teacher",
@@ -274,7 +274,7 @@ def _is_active_school(store: Store, user: dict) -> bool:
     if not isinstance(scope, str) or not scope or scope == GLOBAL:
         return False
     school = store.get(GLOBAL, "schools", scope)
-    return bool(school and school.get("active") is True)
+    return bool(school and school.get("active") is True and school_payment_access_allowed(school, store))
 
 
 def valid_login_user(store: Store, user: dict | None) -> bool:
@@ -299,7 +299,8 @@ def _session_user(request: Request) -> dict:
         raise denied
     if user.get("school_id"):
         school = store.get(GLOBAL, "schools", user["school_id"])
-        if not school or school.get("session_epoch") != session.get("school_epoch"):
+        if (not school or school.get("session_epoch") != session.get("school_epoch")
+                or not school_payment_access_allowed(school, store)):
             raise denied
         request.state.one_school = school
     return user

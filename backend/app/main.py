@@ -28,7 +28,7 @@ def create_app(store=None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="ONE School Operations", version="1.3.0",
+        title="ONE School Operations", version="1.3.1",
         description="Role-scoped school operations for approved institutions.",
         docs_url="/docs" if os.getenv("ONE_DEV_DOCS") == "1" else None,
         redoc_url=None, openapi_url="/openapi.json" if os.getenv("ONE_DEV_DOCS") == "1" else None,
@@ -141,7 +141,7 @@ def create_app(store=None) -> FastAPI:
 
     @app.get("/health/live", include_in_schema=False)
     def health():
-        return {"status": "ok", "service": "ONE", "version": "1.3.0"}
+        return {"status": "ok", "service": "ONE", "version": "1.3.1"}
 
     @app.get("/health/ready", include_in_schema=False)
     def ready(request: Request):

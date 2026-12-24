@@ -6,11 +6,11 @@ android {
     namespace = "com.one.school"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.one.school"
+        applicationId = "com.one.school.test"
         minSdk = 26
         targetSdk = 34
-        versionCode = 130
-        versionName = "1.3.0"
+        versionCode = 131
+        versionName = "1.3.1"
     }
     buildTypes {
         release {

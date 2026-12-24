@@ -13,7 +13,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request as UrlRequest, HTTPRedirectHandler, build_opener
 from urllib.error import HTTPError, URLError
@@ -39,6 +39,7 @@ class BillingInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     registration_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
     token: Annotated[str, Field(min_length=24, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
+    expected_mode: Literal["test", "live"] | None = None
 
 
 class ProviderError(Exception):
@@ -313,8 +314,12 @@ def checkout(data: BillingInput, request: Request):
     check_action(request)
     _rate(request)
     mode = _ready()
+    if data.expected_mode is not None and data.expected_mode != mode:
+        raise HTTPException(409, "Payment environment changed. Reopen the correct registration mode.")
     store = request.app.state.store
     reg = _lookup(store,data)
+    if data.expected_mode is not None and reg.get("payment_mode") not in (None, data.expected_mode):
+        raise HTTPException(409, "Registration belongs to a different payment environment.")
     _rate(request,reg,True)
     _amount(reg)
     if reg.get("payment_status") != "pending":
@@ -351,9 +356,13 @@ def checkout(data: BillingInput, request: Request):
 def status(data: BillingInput, request: Request):
     check_action(request)
     _rate(request)
+    if data.expected_mode is not None and data.expected_mode != _mode():
+        raise HTTPException(409, "Payment environment changed. Reopen the correct registration mode.")
     store = request.app.state.store
     reg = _lookup(store,data)
     _rate(request,reg)
+    if data.expected_mode is not None and reg.get("payment_mode") not in (None, data.expected_mode):
+        raise HTTPException(409, "Registration belongs to a different payment environment.")
     if reg.get("payment_status") == "paid" or not reg.get("billing_reference") or not _configured(_mode()):
         return _public(reg)
     try:

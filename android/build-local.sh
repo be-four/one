@@ -15,9 +15,9 @@ KOTLIN_STDLIB="$(find "$KOTLIN_LIB_DIR" -maxdepth 1 -name 'kotlin-stdlib-[0-9]*.
 test -f "$KOTLIN_STDLIB"
 java -Xmx1500m -cp "$KOTLIN_LIB_DIR/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 -classpath "$ANDROID_JAR:$KOTLIN_STDLIB" -d "$OUT/classes" app/src/main/java/com/one/school/*.kt
 # AAPT2 needs a package on the manifest when not using AGP's namespace transformation.
-sed 's/<manifest xmlns:android=/<manifest package="com.one.school" xmlns:android=/' app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
+sed 's/<manifest xmlns:android=/<manifest package="com.one.school.test" xmlns:android=/' app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
 "$BT/aapt2" compile --dir app/src/main/res -o "$OUT/resources.zip"
-"$BT/aapt2" link -I "$ANDROID_JAR" --manifest "$OUT/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 --version-code 130 --version-name 1.3.0 -A app/src/main/assets -o "$OUT/base.apk" "$OUT/resources.zip"
+"$BT/aapt2" link -I "$ANDROID_JAR" --manifest "$OUT/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 34 --version-code 131 --version-name 1.3.1 -A app/src/main/assets -o "$OUT/base.apk" "$OUT/resources.zip"
 python - "$OUT" <<'PYCODE'
 from pathlib import Path
 import sys,zipfile
@@ -35,7 +35,7 @@ with zipfile.ZipFile(out/'base.apk','a',zipfile.ZIP_STORED) as z:
     for p in (out/'dex').glob('classes*.dex'): z.write(p,p.name)
 PYCODE
 "$BT/zipalign" -f 4 "$OUT/base.apk" "$OUT/aligned.apk"
-"$BT/apksigner" sign --ks "$ONE_KEYSTORE" --ks-key-alias one-school --ks-pass "file:$ONE_KEY_PASSWORD_FILE" --out "$OUT/ONE-School-1.3.0.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose --print-certs "$OUT/ONE-School-1.3.0.apk"
-"$BT/aapt2" dump badging "$OUT/ONE-School-1.3.0.apk"
-sha256sum "$OUT/ONE-School-1.3.0.apk"
+"$BT/apksigner" sign --ks "$ONE_KEYSTORE" --ks-key-alias one-school --ks-pass "file:$ONE_KEY_PASSWORD_FILE" --out "$OUT/ONE-School-Test-1.3.1.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose --print-certs "$OUT/ONE-School-Test-1.3.1.apk"
+"$BT/aapt2" dump badging "$OUT/ONE-School-Test-1.3.1.apk"
+sha256sum "$OUT/ONE-School-Test-1.3.1.apk"

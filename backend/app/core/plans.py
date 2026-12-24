@@ -6,6 +6,7 @@ serialized app-record allowance; it is not a Neon, Vercel or provider quota.
 """
 from __future__ import annotations
 from collections import defaultdict
+import os
 import uuid
 from typing import Literal
 
@@ -56,11 +57,51 @@ def school_plan(school: dict) -> str:
     return plan
 
 
-def public_entitlements(school: dict, usage: dict | None = None) -> dict:
+def school_payment_mode(school: dict, store: Store | None = None) -> str:
+    """Resolve the approval's immutable payment environment.
+
+    Previous paid-school records may predate this field. Only a matching
+    approved registration with verified payment evidence may supply their
+    original mode; never silently assume a paid school was verified live.
+    """
+    plan = school_plan(school)
+    mode = school.get("payment_mode")
+    if mode in {"test", "live"}:
+        return mode
+    if plan == "legacy" and mode in {None, "legacy"}:
+        return "legacy"
+    if mode is not None or store is None or not school.get("registration_id") or not school.get("id"):
+        return "unknown"
+    registration = store.get(GLOBAL, "registrations", school["registration_id"])
+    if (registration and registration.get("status") == "approved"
+            and registration.get("school_id") == school["id"]
+            and registration.get("plan") == plan
+            and registration.get("payment_status") == "paid"
+            and registration.get("payment_amount_paise") == plan_prices.get(plan)
+            and registration.get("payment_verified_at")
+            and str(registration.get("razorpay_payment_id", "")).startswith("pay_")
+            and str(registration.get("razorpay_order_id", "")).startswith("order_")
+            and registration.get("payment_mode") in {"test", "live"}):
+        return registration["payment_mode"]
+    return "unknown"
+
+
+def school_payment_access_allowed(school: dict, store: Store) -> bool:
+    """Test approvals never confer access in off/live deployments."""
+    mode = school_payment_mode(school, store)
+    if mode == "test":
+        return os.getenv("ONE_PAYMENT_MODE", "off").strip().lower() == "test"
+    return mode in {"legacy", "live"}
+
+
+def public_entitlements(school: dict, usage: dict | None = None, *, store: Store | None = None) -> dict:
     plan = school_plan(school)
     limits = plan_limits.get(plan)
+    mode = school_payment_mode(school, store)
     return {
         "plan": plan,
+        "payment_mode": mode,
+        "test_school": mode == "test",
         "features": {k: limits[k] if limits else True for k in feature_names},
         "limits": {k: limits[k] if limits else None for k in limit_names},
         "usage": {k: usage[k] for k in limit_names if k in usage} if usage else None,

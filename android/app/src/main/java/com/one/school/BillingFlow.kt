@@ -22,7 +22,7 @@ import java.text.NumberFormat
 import java.util.Locale
 
 data class BillingPlan(val id:String,val name:String,val amount:Long,val currency:String,
-                       val limits:JSONObject,val mode:String,val available:Boolean)
+                       val limits:JSONObject,val mode:String,val available:Boolean,val testOnly:Boolean=false)
 
 /** School registration only; no individual learner or staff payment flow. */
 object BillingFlow {
@@ -47,8 +47,10 @@ object BillingFlow {
     }
     private fun modeColor(mode:String,available:Boolean)=if(mode=="live"&&available)Ui.SUCCESS else Ui.MUTED
 
-    fun plans(activity:MainActivity,onSelected:(BillingPlan)->Unit){
-        val root=activity.screen("Choose a school plan","One institution, one plan. All authorized staff, pupils and guardians are included.")
+    fun plans(activity:MainActivity,testOnly:Boolean=false,onSelected:(BillingPlan)->Unit){
+        val root=activity.screen(if(testOnly)"Test school plans" else "Choose a school plan",
+            if(testOnly)"Sandbox checkout only. Live payments are blocked in this flow."
+            else "One institution, one plan. All authorized staff, pupils and guardians are included.")
         val box=Ui.card(activity);root.addView(box)
         box.addView(Ui.text(activity,"Loading school plans…",14,Ui.MUTED))
         listOwner=activity;val token=++listGeneration
@@ -58,14 +60,22 @@ object BillingFlow {
             box.removeAllViews()
             if(res.status !in 200..299||data==null){
                 box.addView(Ui.text(activity,res.error?:"Plans are unavailable. Please try again.",14,Ui.DANGER))
-                box.addView(Ui.space(activity));box.addView(Ui.button(activity,"Retry"){activity.showPlans()});return@call
+                box.addView(Ui.space(activity));box.addView(Ui.button(activity,"Retry"){activity.showPlans(testOnly)});return@call
             }
             val mode=data.optString("mode","disabled")
             val available=data.optBoolean("available",false)
-            box.addView(Ui.text(activity,modeText(mode,available),12,modeColor(mode,available),true))
+            val testReady=mode=="test"&&available
+            box.addView(Ui.text(activity,if(testOnly && !testReady)"TEST MODE UNAVAILABLE · live checkout blocked" else modeText(mode,available),12,
+                if(testOnly && !testReady)Ui.DANGER else modeColor(mode,available),true))
             box.addView(Ui.space(activity,8))
             box.addView(Ui.text(activity,if(available)"Payment is completed only on Razorpay's hosted page. The school is activated after verification and administrator approval."
                 else "You can record your application, but payment and activation must wait until the gateway is available. Do not send money elsewhere.",14,Ui.MUTED))
+            if(testOnly){
+                box.addView(Ui.space(activity,8))
+                box.addView(Ui.text(activity,if(testReady)"Server test mode verified. Use fictional institution details only." else "The server is not currently available in test mode. You cannot register or pay in this sandbox flow.",13,Ui.MUTED))
+                box.addView(Ui.space(activity,8))
+                box.addView(Ui.button(activity,"Refresh test mode",false){activity.showPlans(true)})
+            }
             val plans=data.optJSONArray("plans")?:JSONArray()
             if(plans.length()==0){root.addView(Ui.space(activity));root.addView(Ui.text(activity,"No school plans are available.",14,Ui.MUTED))}
             for(i in 0 until plans.length()){
@@ -74,10 +84,12 @@ object BillingFlow {
                 val amount=item.optLong("amount_paise",-1)
                 val currency=item.optString("currency","INR")
                 if(id.isBlank()||amount<0||currency!="INR")continue
-                val plan=BillingPlan(id,item.optString("name",id),amount,currency,item.optJSONObject("limits")?:JSONObject(),mode,available)
+                val plan=BillingPlan(id,item.optString("name",id),amount,currency,item.optJSONObject("limits")?:JSONObject(),mode,available,testOnly)
                 val card=summary(activity,plan)
                 card.addView(Ui.space(activity,14))
-                card.addView(Ui.button(activity,"Select "+plan.name,true){onSelected(plan)})
+                card.addView(Ui.button(activity,if(testOnly)"Test "+plan.name else "Select "+plan.name,true){
+                    if(!testOnly||testReady)onSelected(plan)
+                }.apply{isEnabled=!testOnly||testReady})
                 root.addView(Ui.space(activity,12));root.addView(card)
             }
         }
@@ -99,8 +111,10 @@ object BillingFlow {
         }
         addView(Ui.space(activity,8));addView(Ui.text(activity,modeText(plan.mode,plan.available),12,modeColor(plan.mode,plan.available),true))
     }
-    fun recovery(activity:MainActivity,onResume:(String,String)->Unit){
-        val root=activity.screen("Resume your application","Use the private payment recovery token issued when your school registered.")
+    fun recovery(activity:MainActivity,testOnly:Boolean=false,onResume:(String,String)->Unit){
+        val root=activity.screen(if(testOnly)"Resume test application" else "Resume your application",
+            if(testOnly)"Use the private recovery details for your sandbox school. Live checkout is blocked."
+            else "Use the private payment recovery token issued when your school registered.")
         val form=Ui.card(activity);root.addView(form)
         val reference=Ui.input(activity,"School registration reference")
         val token=Ui.input(activity,"Private payment recovery token",true)
@@ -112,9 +126,11 @@ object BillingFlow {
         })
         form.addView(Ui.space(activity,12));form.addView(Ui.text(activity,"Treat the token like a password. Never share it with anyone or paste it into a web address.",12,Ui.MUTED))
     }
-    fun payment(activity:MainActivity,registration:String,secret:String,plan:BillingPlan?){
-        val root=activity.screen("School payment","Your school application requires verified payment and administrator approval.")
-        val session=PaymentSession(activity,root,registration,secret,plan)
+    fun payment(activity:MainActivity,registration:String,secret:String,plan:BillingPlan?,testOnly:Boolean=plan?.testOnly==true){
+        val root=activity.screen(if(testOnly)"Test school payment" else "School payment",
+            if(testOnly)"Sandbox checkout only. No live payments can be opened."
+            else "Your school application requires verified payment and administrator approval.")
+        val session=PaymentSession(activity,root,registration,secret,plan,testOnly)
         current=session;session.start()
     }
 
@@ -128,7 +144,7 @@ object BillingFlow {
     }catch(_:Exception){null}
 
     private class PaymentSession(val activity:MainActivity,private val root:LinearLayout,
-                                 private val registration:String,secret:String,plan:BillingPlan?){
+                                 private val registration:String,secret:String,plan:BillingPlan?,private var testOnly:Boolean){
         private var token=secret
         private val handler=Handler(Looper.getMainLooper())
         private var active=true;private var visible=true;private var generation=0;private var pending=false
@@ -145,7 +161,9 @@ object BillingFlow {
         private val poll=Runnable{refreshStatus()}
         private fun valid()=active&&visible&&!activity.isFinishing&&root.isAttachedToWindow
         private fun live(g:Int)=valid()&&generation==g
-        private fun body()=JSONObject().put("registration_id",registration).put("token",token)
+        private fun body()=JSONObject().put("registration_id",registration).put("token",token).apply{
+            if(testOnly)put("expected_mode","test")
+        }
         fun start(){
             val summary=Ui.card(activity).apply{
                 background=Ui.round(Ui.SOFT,20f,null,activity)
@@ -166,8 +184,9 @@ object BillingFlow {
             controls();root.post{if(valid())loadPlans()}
         }
         private fun controls(){
-            checkout.isEnabled=!pending&&statusVerified&&status!="paid"&&available&&mode in setOf("live","test")&&amount>=0
-            checkout.text=if(mode=="test")"Open test checkout" else "Continue to Razorpay"
+            checkout.isEnabled=!pending&&statusVerified&&status!="paid"&&available&&mode in setOf("live","test")&&amount>=0&&(!testOnly||mode=="test")
+            checkout.text=if(testOnly&&mode!="test")"Live checkout blocked" else if(mode=="test")"Open test checkout" else "Continue to Razorpay"
+            if(testOnly&&mode!="test"){modeLabel.text="TEST FLOW · live checkout blocked";modeLabel.setTextColor(Ui.DANGER)}
             refresh.isEnabled=!pending
         }
         private fun loadPlans(){
@@ -203,6 +222,7 @@ object BillingFlow {
         }
         private fun consume(data:JSONObject){
             status=data.optString("payment_status","pending")
+            if(data.optString("registration_mode")=="test"||data.optString("payment_mode")=="test")testOnly=true
             mode=data.optString("mode",mode);if(mode !in setOf("test","live"))available=false
             modeLabel.text=modeText(mode,available);modeLabel.setTextColor(modeColor(mode,available))
             val currentAmount=data.optLong("amount_paise",-1)
@@ -230,6 +250,9 @@ object BillingFlow {
                     statusVerified=false;label.text=r.error?:"Checkout unavailable. Try again later.";label.setTextColor(Ui.DANGER);controls();return@call
                 }
                 consume(data);controls()
+                if(testOnly&&data.optString("mode")!="test"){
+                    activity.toast("Test mode changed. Live checkout is blocked.");return@call
+                }
                 if(status=="paid")return@call
                 val uri=hostedCheckout(data.optString("payment_url"))
                 if(uri==null){activity.toast("No verified Razorpay checkout link is available.");return@call}

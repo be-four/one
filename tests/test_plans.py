@@ -8,9 +8,9 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from backend.app.core.auth import bootstrap_admin, current_user
+from backend.app.core.auth import bootstrap_admin, current_user, valid_login_user
 from backend.app.core.plans import (quota_store, plan_limits, plan_prices, public_entitlements,
-                                    USAGE_COLLECTION, USAGE_ID)
+                                    USAGE_COLLECTION, USAGE_ID, school_payment_mode, school_payment_access_allowed)
 from backend.app.core.store import SQLiteStore, GLOBAL, Conflict, StoreUnavailable
 from backend.app.routers.identity import router
 
@@ -53,13 +53,16 @@ def test_paid_registration_approval_and_features(monkeypatch):
             call(admin,"POST","/api/auth/login",{"username":"test.admin","password":TEMP})
             call(admin,"POST","/api/auth/password",{"current_password":TEMP,"new_password":NEW})
             call(public,"POST","/api/registrations",SAMPLE,422)
-            reg=call(public,"POST","/api/registrations",{**SAMPLE,"plan":"starter"},201)
+            call(public,"POST","/api/registrations",{**SAMPLE,"plan":"starter","expected_mode":"live"},409)
+            assert db.list(GLOBAL,"registrations")==[]
+            reg=call(public,"POST","/api/registrations",{**SAMPLE,"plan":"starter","expected_mode":"test"},201)
             assert reg["payment_amount_paise"] == 500 and reg["payment_status"]=="pending"
             assert len(reg["payment_token"]) >= 40
             ident=reg["id"]
             row=db.get(GLOBAL,"registrations",ident)
             assert row["payment_token_hash"]==hashlib.sha256(reg["payment_token"].encode()).hexdigest()
-            assert "payment_token" not in row
+            assert "payment_token" not in row and "expected_mode" not in row
+            assert row["payment_mode"]=="test" and reg["payment_mode"]=="test"
             listing=call(admin,"GET","/api/admin/registrations")
             assert "payment_token_hash" not in str(listing) and reg["payment_token"] not in str(listing)
             # Code omission cannot create a second application with same name/address.
@@ -81,12 +84,24 @@ def test_paid_registration_approval_and_features(monkeypatch):
             approval=call(admin,"POST",base,{"principal_username":"synthetic.principal"})
             scope=approval["school"]["id"]
             assert approval["school"]["plan"]=="starter"
+            assert approval["school"]["payment_mode"]=="test"
+            assert db.get(GLOBAL,"schools",scope)["payment_mode"]=="test"
             assert db.get(scope,USAGE_COLLECTION,USAGE_ID)["staff"]==1
             login=call(principal,"POST","/api/auth/login",{"username":approval["username"],"password":approval["temporary_password"]})
             assert login["school_plan"]=="starter" and login["entitlements"]["features"]["exams"] is False
             call(principal,"POST","/api/auth/password",{"current_password":approval["temporary_password"],"new_password":NEW})
             e=call(principal,"GET","/api/school/entitlements")
             assert e["plan"]=="starter" and e["limits"]["students"]==50 and e["usage"]["staff"]==1
+            assert e["payment_mode"]=="test" and e["test_school"] is True
+            for mode in ("off","live"):
+                monkeypatch.setenv("ONE_PAYMENT_MODE",mode)
+                # Existing authenticated session and a fresh login both fail.
+                call(principal,"GET","/api/auth/me",status=401)
+                call(principal,"GET","/api/school/entitlements",status=401)
+                call(principal,"POST","/api/auth/login",{"username":approval["username"],"password":NEW},401)
+            monkeypatch.setenv("ONE_PAYMENT_MODE","test")
+            call(principal,"POST","/api/auth/login",{"username":approval["username"],"password":NEW})
+            call(principal,"GET","/api/school/entitlements")
             call(principal,"GET","/api/exams/test",status=403)
             call(principal,"GET","/api/chat/test",status=403)
             call(principal,"GET","/api/announcements/test")
@@ -190,5 +205,35 @@ def test_concurrent_duplicate_registration(monkeypatch):
         assert len(db.list(GLOBAL,"registrations"))==1
         assert [len(body["payment_token"]) for code,body in outcomes if code==201]==[43]
         assert all("payment_token" not in body for code,body in outcomes if code!=201)
+    finally:
+        db.close()
+
+
+
+def test_older_approval_mode_and_live_legacy_compat(monkeypatch):
+    db=SQLiteStore()
+    try:
+        doc={"plan":"starter","active":True,"registration_id":"prior-registration"}
+        user={"role":"principal","active":True,"school_id":"previous"}
+        school=db.create(GLOBAL,"schools",doc,"previous")
+        assert school_payment_mode(school,db)=="unknown"
+        assert not school_payment_access_allowed(school,db)
+        proof={"status":"approved","school_id":"previous","plan":"starter","payment_status":"paid",
+               "payment_mode":"test","payment_amount_paise":500,"payment_verified_at":"2026-01-01",
+               "razorpay_payment_id":"pay_Synthetic","razorpay_order_id":"order_Synthetic"}
+        db.create(GLOBAL,"registrations",proof,"prior-registration")
+        assert school_payment_mode(school,db)=="test"
+        legacy=db.create(GLOBAL,"schools",{"active":True},"legacy-school")
+        live=db.create(GLOBAL,"schools",{"active":True,"plan":"premium","payment_mode":"live"},"live-school")
+        for mode in ("off","live","test"):
+            monkeypatch.setenv("ONE_PAYMENT_MODE",mode)
+            assert valid_login_user(db,user)==(mode=="test")
+            assert school_payment_access_allowed(legacy,db)
+            assert school_payment_access_allowed(live,db)
+        # Historical live approval is recognized without a marker.
+        db.update(GLOBAL,"registrations","prior-registration",{"payment_mode":"live"})
+        monkeypatch.setenv("ONE_PAYMENT_MODE","off")
+        assert valid_login_user(db,user)
+        assert school_payment_mode(school,db)=="live"
     finally:
         db.close()
