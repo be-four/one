@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 170" fill="none">
-<title>Assessment and results</title><rect x="13" y="10" width="214" height="150" rx="38" fill="#E8F1E9"/><ellipse cx="120" cy="143" rx="70" ry="8" fill="#346943" opacity=".1"/>
-<g transform="rotate(-8 113 85)"><rect x="61" y="27" width="116" height="116" rx="18" fill="#A6C8AF"/><rect x="56" y="22" width="116" height="116" rx="18" fill="#FFF" stroke="#B8D4BC"/>
-<rect x="91" y="17" width="45" height="15" rx="7.5" fill="#39724A"/><path d="M73 48h53" stroke="#426D4C" stroke-width="6" stroke-linecap="round"/>
-<g stroke="#87B590" stroke-width="2"><rect x="73" y="64" width="13" height="13" rx="3"/><rect x="73" y="87" width="13" height="13" rx="3"/><rect x="73" y="110" width="13" height="13" rx="3"/></g>
-<path d="m76 70 3 3 5-6m-8 26 3 3 5-6" stroke="#3B854E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M97 68h50m-50 8h32m-32 15h44m-44 8h29m-29 15h42" stroke="#C1D7C5" stroke-width="4" stroke-linecap="round"/></g>
-<g transform="rotate(13 166 106)"><rect x="132" y="78" width="67" height="59" rx="12" fill="#DAD0FF" stroke="#fff" stroke-width="4"/><path d="M144 121h7v-15h-7zm13 0h7V97h-7zm13 0h7V90h-7zm13 0h7v-38h-7z" fill="#624BC1"/></g><path d="M32 57v16m-8-8h16" stroke="#6DAD87" stroke-width="2.4" stroke-linecap="round"/>
-</svg>

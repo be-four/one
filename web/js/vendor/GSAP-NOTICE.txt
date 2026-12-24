@@ -1,4 +1,0 @@
-GSAP 3.15.1, © 2008–2026 GreenSock.
-Source: https://registry.npmjs.org/gsap/-/gsap-3.15.1.tgz
-Licensed under the GSAP Standard License, https://gsap.com/standard-license/
-The original license and copyright notice are preserved in gsap.min.js.

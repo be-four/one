@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 170" fill="none">
-<title>Fee records and receipts</title><rect x="13" y="10" width="214" height="150" rx="38" fill="#E9F2FD"/><ellipse cx="120" cy="140" rx="73" ry="8" fill="#396690" opacity=".12"/>
-<g transform="rotate(-9 108 85)"><path d="M62 35q0-11 11-11h85q11 0 11 11v101l-11-7-11 7-11-7-11 7-11-7-11 7-11-7-10 7-11-7-9 7Z" fill="#A5BEDA"/><path d="M55 29q0-11 11-11h85q11 0 11 11v101l-11-7-11 7-11-7-11 7-11-7-11 7-11-7-10 7-11-7-9 7Z" fill="#FFF" stroke="#B7CDE7"/><rect x="69" y="33" width="56" height="7" rx="3.5" fill="#4D6F9E"/><path d="M69 56h78M69 66h55M69 80h78M69 90h46M69 106h70" stroke="#C1D2E6" stroke-width="4" stroke-linecap="round"/></g>
-<g transform="translate(151 84) rotate(12 24 24)"><circle cx="24" cy="24" r="29" fill="#4483AE" stroke="#fff" stroke-width="4"/><circle cx="24" cy="24" r="21" fill="#D9EBFC"/><path d="M15 16h18m-18 7h18m-17-7c18 0 17 16 0 15l14 11" stroke="#326B9F" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M33 52v16m-8-8h16" stroke="#729CC5" stroke-width="2.4" stroke-linecap="round"/>
-</svg>

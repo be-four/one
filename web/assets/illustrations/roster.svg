@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 170" fill="none">
-<title>Student directory</title><rect x="13" y="10" width="214" height="150" rx="38" fill="#F2EDFF"/><ellipse cx="120" cy="144" rx="70" ry="8" fill="#5B49AE" opacity=".1"/>
-<g transform="rotate(-8 120 88)"><rect x="51" y="34" width="132" height="108" rx="17" fill="#C5B8ED"/><rect x="46" y="29" width="132" height="108" rx="17" fill="#FFF" stroke="#D0C6ED"/>
-<path d="M64 45h42" stroke="#595078" stroke-width="6" stroke-linecap="round"/>
-<g fill="#E6DDFF"><circle cx="71" cy="72" r="12"/><circle cx="71" cy="99" r="12"/><circle cx="71" cy="125" r="8"/></g>
-<path d="M66 68a5 5 0 1 1 10 0 5 5 0 0 1-10 0zm-3 10c1-8 15-8 16 0" fill="#7359D3"/><path d="M67 96a4 4 0 1 1 8 0 4 4 0 0 1-8 0zm-4 9c1-8 15-8 16 0" fill="#7359D3"/>
-<path d="M94 68h53m-53 9h31m-31 18h45m-45 9h24m-24 20h38" stroke="#B6AED0" stroke-width="4" stroke-linecap="round"/></g>
-<circle cx="180" cy="117" r="25" fill="#BBF1C6" stroke="#fff" stroke-width="5"/><path d="M180 107v20m-10-10h20" stroke="#267646" stroke-width="3.2" stroke-linecap="round"/><path d="M33 45v16m-8-8h16" stroke="#927AD2" stroke-width="2.4" stroke-linecap="round"/>
-</svg>
